@@ -126,17 +126,14 @@ export function summarizeValues(records) {
   return {total:cents(total) ? total : null, missing:records.filter(record => !cents(record.value)).length};
 }
 
-export function monthlyActivity(paid, open) {
-  const months = new Map();
-  for (const [source, records] of [["paid",paid],["open",open]]) {
-    for (const record of records) {
-      const month = (source === "paid" ? record.date : record.due)?.slice(0,7);
-      if (!month) continue;
-      if (!months.has(month)) months.set(month,{month,paid:0,open:0});
-      months.get(month)[source]++;
-    }
-  }
-  return [...months.values()].sort((a,b) => a.month.localeCompare(b.month));
+export function statusDistribution(paid, pending, overdue, cancelled) {
+  const total = paid.length + pending.length + overdue.length + cancelled.length;
+  return [
+    ["Pagos","paid",paid.length],
+    ["A vencer","open",pending.length],
+    ["Vencidos","overdue",overdue.length],
+    ["Cancelados","cancelled",cancelled.length],
+  ].map(([label,tone,count]) => ({label,tone,count,share:total ? count / total : 0}));
 }
 
 function add(parent, tag, text, className) {
@@ -147,35 +144,31 @@ function add(parent, tag, text, className) {
   return node;
 }
 
-function renderChart(parent, paid, open) {
-  const months = monthlyActivity(paid,open);
-  if (!months.length) return;
+function renderChart(parent, distribution) {
+  const slices = distribution.filter(item => item.count > 0);
+  if (!slices.length) return;
   const chart = add(parent,"section","","fa-chart");
-  add(chart,"h5","Boletos por mês");
-  add(chart,"p","Pagos pela data de pagamento. Em aberto pelo vencimento.","fa-muted");
-  const legend = add(chart,"div","","fa-legend");
-  add(legend,"span","Pagos","fa-paid");
-  add(legend,"span","Em aberto","fa-open");
-  const scroll = add(chart,"div","","fa-chart-scroll");
-  scroll.tabIndex = 0;
-  scroll.setAttribute("aria-label","Gráfico de barras com totais mensais");
-  scroll.setAttribute("role","region");
-  const bars = add(scroll,"div","","fa-chart-bars");
-  const maximum = months.reduce((max, row) => Math.max(max,row.paid,row.open),1);
-  for (const row of months) {
-    const group = add(bars,"div","","fa-month");
-    const [year, month] = row.month.split("-");
-    const label = month + "/" + year;
-    group.setAttribute("role","img");
-    group.setAttribute("aria-label",label + ": " + row.paid + " pagos e " + row.open + " em aberto");
-    const pair = add(group,"div","","fa-bar-pair");
-    for (const key of ["paid","open"]) {
-      const bar = add(pair,"div",row[key] ? String(row[key]) : "","fa-bar fa-" + key);
-      bar.style.setProperty("--value",String(row[key] / maximum));
-    }
-    add(group,"span",label);
+  add(chart,"h5","Boletos por situação");
+  add(chart,"p","Distribuição por quantidade no período consultado.","fa-muted");
+  const layout = add(chart,"div","","fa-pie-layout");
+  const pie = add(layout,"div","","fa-pie");
+  pie.setAttribute("aria-hidden","true");
+  let angle = 0;
+  const stops = slices.map(({tone,share}, index) => {
+    const start = angle;
+    angle = index === slices.length - 1 ? 100 : angle + share * 100;
+    return "var(--fa-" + tone + "-color) " + start + "% " + angle + "%";
+  });
+  pie.style.background = slices.length === 1
+    ? "var(--fa-" + slices[0].tone + "-color)"
+    : "conic-gradient(" + stops.join(", ") + ")";
+  const legend = add(layout,"ul","","fa-pie-legend");
+  const percent = new Intl.NumberFormat("pt-BR",{style:"percent",maximumFractionDigits:1});
+  for (const {label,tone,count,share} of distribution) {
+    const item = add(legend,"li","","fa-" + tone);
+    add(item,"span",label);
+    add(item,"strong",count + " · " + percent.format(share));
   }
-  scroll.scrollLeft = scroll.scrollWidth;
 }
 
 function renderRecords(parent, title, records) {
@@ -301,7 +294,7 @@ export function renderFinancialAssistant(container, ctx) {
       if (![paid,open,cancelled,review,bank].some(records => records.length)) {
         add(answer,"p","Nenhum lançamento localizado para a unidade no período.","fa-muted");
       }
-      renderChart(answer,paid,open);
+      renderChart(answer,statusDistribution(paid,pending,overdue,cancelled));
       for (const [title, records] of [["Boletos pagos",paid],["Boletos a vencer",pending],["Boletos vencidos",overdue],
           ["Boletos cancelados",cancelled],["Créditos associados no extrato",bank],["Pendências para conferência",review]]) {
         renderRecords(answer,title,records);

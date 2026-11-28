@@ -73,13 +73,15 @@ assert.equal(analyzePayments(all,titles,[],units,"2026-11-28").paid.length,0);
 assert.equal(analyzePayments({...all,from:"2025-01-01"},titles,[],["104"],"2026-11-28").paid.length,0);
 console.log("PASS financial assistant dates, unlimited history and shared agreement attribution");
 
-const {monthlyActivity,summarizeValues} = await import("../modules/financial-assistant.mjs");
+const {statusDistribution,summarizeValues} = await import("../modules/financial-assistant.mjs");
 assert.deepEqual(summarizeValues([{value:23000},{value:null}]),{total:23000,missing:1});
 assert.deepEqual(summarizeValues([{value:0}]),{total:0,missing:0});
-assert.deepEqual(monthlyActivity(result.paid,result.open),[
-  {month:"2019-01",paid:1,open:0},
-  {month:"2026-10",paid:0,open:1},
-]);
+assert.deepEqual(
+  statusDistribution(result.paid,[],result.open,[{}]).map(({count,share})=>[count,share]),
+  [[1,1/3],[0,0],[1,1/3],[1,1/3]]
+);
+assert.equal(statusDistribution([{}],[],[],[])[0].share,1);
+assert.ok(statusDistribution([],[],[],[]).every(item=>item.share===0));
 console.log("PASS financial chat chart and partial totals");
 
 for (const question of ["apartir do 28/11/2025", "a partir de 28/11/2025", "desde 2025-11-28", "de 28/11/2025 até hoje"]) {
