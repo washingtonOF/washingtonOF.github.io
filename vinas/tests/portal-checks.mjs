@@ -45,3 +45,30 @@ console.log('PASS backup encryption roundtrip, tamper rejection and randomized p
 assert.ok(html.includes('isamig-app-check-site-key'));
 assert.ok(js.includes('ReCaptchaEnterpriseProvider'));
 console.log('PASS App Check configuration markers');
+
+const {parseQuestion, analyzePayments} = await import("../modules/financial-assistant.mjs");
+const units = ["104","601"];
+const all = parseQuestion("Quero uma análise dos pagamentos do AP 104", units);
+assert.deepEqual(all, {unit:"104", from:"", to:""});
+assert.deepEqual(parseQuestion("E em outubro de 2025?", units, all), {unit:"104",from:"2025-10-01",to:"2025-10-31"});
+assert.deepEqual(parseQuestion("AP 601 de 01/01/2019 a 30/11/2026", units), {unit:"601",from:"2019-01-01",to:"2026-11-30"});
+assert.throws(() => parseQuestion("AP 104 em 31/02/2026", units));
+const titles = [
+  {id:"older",status:"PAID",paid_at:"2019-01-01",total_paid:23000},
+  {id:"unpaid",status:"OPEN",due_date:"2026-10-01",total_amount:25000},
+];
+const statements = [{id:"2026-06",data:{
+  statementSchema:2,statementCoverageStart:"2026-06-01",statementCoverageEnd:"2026-06-30",
+  statementEntries:[
+    {type:"credit",date:"2026-06-08",amountCents:25000,candidateUnits:["104"],invoiceMatched:true},
+    {type:"credit",date:"2026-06-11",amountCents:30000,candidateUnits:["104","601"],invoiceMatched:true},
+  ],
+}}];
+const result = analyzePayments(all,titles,statements,["104"],"2026-11-28");
+assert.equal(result.paid[0].ref,"older");
+assert.equal(result.open[0].overdue,true);
+assert.equal(result.bank.length,1);
+assert.equal(result.review[0].type,"Crédito com atribuição pendente");
+assert.equal(analyzePayments(all,titles,[],units,"2026-11-28").paid.length,0);
+assert.equal(analyzePayments({...all,from:"2025-01-01"},titles,[],["104"],"2026-11-28").paid.length,0);
+console.log("PASS financial assistant dates, unlimited history and shared agreement attribution");
