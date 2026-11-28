@@ -26,11 +26,18 @@ export function parseQuestion(question, units, previous, today = localDate.forma
   if (!units.includes(unit) || new Set(references).size > 1) {
     throw new Error("Informe um apartamento válido. Exemplo: analise os pagamentos do AP 104.");
   }
-  const dates = [...text.matchAll(/\b(?:\d{4}-\d{2}-\d{2}|\d{2}\/\d{2}\/\d{4})\b/g)].map(match =>
-    day(match[0].includes("/") ? match[0].split("/").reverse().join("-") : match[0]));
+  const dates = [...text.matchAll(/\b(?:\d{4}-\d{2}-\d{2}|\d{2}\/\d{2}\/\d{4})\b/g)];
   if (dates.length) {
-    const [from, to = from] = dates;
-    if (dates.length > 2 || !from || !to || from > to) throw new Error("Informe um intervalo válido, com a data inicial antes da final.");
+    const [first, last] = dates.map(match =>
+      day(match[0].includes("/") ? match[0].split("/").reverse().join("-") : match[0]));
+    const prefix = text.slice(0, dates[0].index);
+    const since = /\b(?:a\s*partir\s+d[aeo]|desde|de)\s*$/.test(prefix);
+    const through = /\bate(?:\s+[oa])?\s*$/.test(prefix);
+    const from = dates.length === 1 && through ? "" : first;
+    const to = last || (since && !through ? today : first);
+    if (dates.length > 2 || !first || (dates.length === 2 && !last) || from > to) {
+      throw new Error("Informe um intervalo válido, com a data inicial antes da final.");
+    }
     return {unit, from, to};
   }
   const periods = [...text.matchAll(new RegExp(`\\b(${monthPattern})(?:\\s+(?:de\\s+)?(\\d{4}))?\\b|\\b(\\d{4})-(\\d{2})\\b`, "g"))];
@@ -275,7 +282,7 @@ export function renderFinancialAssistant(container, ctx) {
       const overdue = open.filter(item => item.overdue);
       const pending = open.filter(item => !item.overdue);
       add(answer,"h4","Apartamento " + input.unit);
-      add(answer,"p",input.from ? displayDay(input.from) + " a " + displayDay(input.to) : "Todo o histórico importado","fa-muted");
+      add(answer,"p",input.from ? displayDay(input.from) + " a " + displayDay(input.to) : input.to ? "Até " + displayDay(input.to) : "Todo o histórico importado","fa-muted");
       const cards = add(answer,"div","","fa-kpis");
       const linked = linkedUnits.length === 1 && linkedUnits[0] === input.unit;
       for (const [title, records, tone] of [["Pagos",paid,"paid"],["A vencer",pending,"open"],["Vencidos",overdue,"overdue"],["Para conferir",review,"review"]]) {
@@ -303,9 +310,16 @@ export function renderFinancialAssistant(container, ctx) {
       add(sources,"summary","Cobertura e origem dos dados");
       const activity = [...paid,...open,...cancelled,...review,...bank].map(item => item.date || item.due).filter(Boolean).sort();
       if (activity.length) add(sources,"p","Registros localizados: " + displayDay(activity[0]) + " a " + displayDay(activity.at(-1)) + ".");
-      const stamps = [...invoices.map(item => item.updatedAt),...monthly.map(item => item.data.statementUpdatedAt)]
-        .flatMap(value => typeof value?.toMillis === "function" ? [value.toMillis()] : []);
-      if (stamps.length) add(sources,"p","Atualização mais recente entre as fontes: " + new Date(stamps.reduce((latest, stamp) => Math.max(latest, stamp))).toLocaleString("pt-BR",{timeZone:"America/Fortaleza"}));
+      const updated = values => {
+        const latest = values.reduce((max, value) => {
+          const stamp = typeof value?.toMillis === "function" ? value.toMillis() : NaN;
+          return Number.isFinite(stamp) ? Math.max(max, stamp) : max;
+        }, -Infinity);
+        return Number.isFinite(latest)
+          ? new Date(latest).toLocaleString("pt-BR",{timeZone:"America/Fortaleza"}) : "sem data registrada";
+      };
+      add(sources,"p","Boletos · atualização mais recente entre os registros do pagador: " + updated(invoices.map(item => item.updatedAt)));
+      add(sources,"p","Extrato · atualização mais recente entre os meses consultados: " + updated(monthly.map(item => item.data.statementUpdatedAt)));
       if (coverage.length) {
         coverage.sort((a,b) => a.start.localeCompare(b.start));
         const intervals = [];
