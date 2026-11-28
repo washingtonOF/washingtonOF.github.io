@@ -81,3 +81,12 @@ assert.deepEqual(monthlyActivity(result.paid,result.open),[
   {month:"2026-10",paid:0,open:1},
 ]);
 console.log("PASS financial chat chart and partial totals");
+
+for (const question of ["apartir do 28/11/2025", "a partir de 28/11/2025", "desde 2025-11-28", "de 28/11/2025 até hoje"]) {
+  assert.deepEqual(parseQuestion(question,units,all,"2026-11-28"),{unit:"104",from:"2025-11-28",to:"2026-11-28"});
+}
+assert.deepEqual(parseQuestion("AP 104 em 28/11/2025",units,all,"2026-11-28"),{unit:"104",from:"2025-11-28",to:"2025-11-28"});
+assert.deepEqual(parseQuestion("até 28/11/2025",units,all,"2026-11-28"),{unit:"104",from:"",to:"2025-11-28"});
+assert.throws(() => parseQuestion("desde 30/11/2026",units,all,"2026-11-28"));
+assert.throws(() => parseQuestion("de 28/11/2025 a 30/02/2026",units,all,"2026-11-28"));
+console.log("PASS financial assistant open-ended date queries");
