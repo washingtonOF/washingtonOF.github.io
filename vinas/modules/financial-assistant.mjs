@@ -66,7 +66,7 @@ async function readPages(ctx, ref, filters, active) {
 
 export function analyzePayments(input, invoices, statements, linkedUnits, today) {
   const inRange = value => value && (!input.from || value >= input.from) && (!input.to || value <= input.to);
-  const paid = [], open = [], review = [];
+  const paid = [], open = [], cancelled = [], review = [];
   let unavailable = 0;
   const seen = new Set();
   for (const invoice of invoices) {
@@ -78,11 +78,12 @@ export function analyzePayments(input, invoices, statements, linkedUnits, today)
     }
     if (seen.has(invoice.id)) continue;
     seen.add(invoice.id);
-    const record = {ref:invoice.id, due, date:paidAt, value:status === "PAID" ? invoice.total_paid : invoice.total_amount, status};
+    const record = {ref:invoice.id, due, date:paidAt, value:status === "PAID" ? invoice.total_paid : invoice.total_amount, nominal:invoice.total_amount, status};
     if (linkedUnits.length !== 1 || linkedUnits[0] !== input.unit) review.push({...record, type:"Boleto com pagador vinculado a várias unidades"});
     else if (status === "PAID") paid.push(record);
     else if (["OPEN","PENDING","LATE","OVERDUE"].includes(status)) open.push({...record, overdue:due < today});
-    else if (!["CANCELLED","CANCELED"].includes(status)) review.push({...record, type:"Situação de boleto a conferir"});
+    else if (["CANCELLED","CANCELED"].includes(status)) cancelled.push({...record, type:"Cancelado"});
+    else review.push({...record, type:"Situação de boleto a conferir"});
   }
   const bank = [];
   const coverage = [];
@@ -107,56 +108,147 @@ export function analyzePayments(input, invoices, statements, linkedUnits, today)
       });
     });
   }
-  for (const records of [paid, open, review, bank]) {
+  for (const records of [paid, open, cancelled, review, bank]) {
     records.sort((a,b) => (b.date || b.due || "").localeCompare(a.date || a.due || ""));
   }
-  return {paid, open, review, bank, coverage, unavailable};
+  return {paid, open, cancelled, review, bank, coverage, unavailable};
+}
+
+export function summarizeValues(records) {
+  const total = records.reduce((sum, record) => sum + (cents(record.value) ? record.value : 0), 0);
+  return {total:cents(total) ? total : null, missing:records.filter(record => !cents(record.value)).length};
+}
+
+export function monthlyActivity(paid, open) {
+  const months = new Map();
+  for (const [source, records] of [["paid",paid],["open",open]]) {
+    for (const record of records) {
+      const month = (source === "paid" ? record.date : record.due)?.slice(0,7);
+      if (!month) continue;
+      if (!months.has(month)) months.set(month,{month,paid:0,open:0});
+      months.get(month)[source]++;
+    }
+  }
+  return [...months.values()].sort((a,b) => a.month.localeCompare(b.month));
+}
+
+function add(parent, tag, text, className) {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  if (className) node.className = className;
+  parent.append(node);
+  return node;
+}
+
+function renderChart(parent, paid, open) {
+  const months = monthlyActivity(paid,open);
+  if (!months.length) return;
+  const chart = add(parent,"section","","fa-chart");
+  add(chart,"h5","Boletos por mês");
+  add(chart,"p","Pagos pela data de pagamento. Em aberto pelo vencimento.","fa-muted");
+  const legend = add(chart,"div","","fa-legend");
+  add(legend,"span","Pagos","fa-paid");
+  add(legend,"span","Em aberto","fa-open");
+  const scroll = add(chart,"div","","fa-chart-scroll");
+  scroll.tabIndex = 0;
+  scroll.setAttribute("aria-label","Gráfico de barras com totais mensais");
+  scroll.setAttribute("role","region");
+  const bars = add(scroll,"div","","fa-chart-bars");
+  const maximum = months.reduce((max, row) => Math.max(max,row.paid,row.open),1);
+  for (const row of months) {
+    const group = add(bars,"div","","fa-month");
+    const [year, month] = row.month.split("-");
+    const label = month + "/" + year;
+    group.setAttribute("role","img");
+    group.setAttribute("aria-label",label + ": " + row.paid + " pagos e " + row.open + " em aberto");
+    const pair = add(group,"div","","fa-bar-pair");
+    for (const key of ["paid","open"]) {
+      const bar = add(pair,"div",row[key] ? String(row[key]) : "","fa-bar fa-" + key);
+      bar.style.setProperty("--value",String(row[key] / maximum));
+    }
+    add(group,"span",label);
+  }
+  scroll.scrollLeft = scroll.scrollWidth;
+}
+
+function renderRecords(parent, title, records) {
+  if (!records.length) return;
+  const details = add(parent,"details","","fa-records");
+  add(details,"summary",title + " (" + records.length + ")");
+  const scroll = add(details,"div","","fa-table-scroll");
+  scroll.tabIndex = 0;
+  scroll.setAttribute("role","region");
+  scroll.setAttribute("aria-label",title);
+  const table = add(scroll,"table","");
+  const header = add(table.createTHead(),"tr","");
+  for (const label of ["Vencimento","Pagamento ou crédito","Situação","Valor","Referência"]) {
+    add(header,"th",label).scope = "col";
+  }
+  const body = table.createTBody();
+  for (const item of records) {
+    const row = add(body,"tr","");
+    add(row,"td",displayDay(item.due));
+    add(row,"td",displayDay(item.date));
+    add(row,"td",item.type || (item.status === "PAID" ? "Pago" : item.overdue ? "Vencido" : "A vencer"));
+    const value = add(row,"td",amount(item.value));
+    if (cents(item.nominal) && item.status === "PAID" && item.value !== item.nominal) {
+      add(value,"small","Nominal: " + amount(item.nominal));
+    }
+    add(row,"td",String(item.ref ?? "—"));
+  }
 }
 
 export function renderFinancialAssistant(container, ctx) {
   const {active, units, db, doc, collection, getDocFromServer, where, documentId} = ctx;
-  const add = (parent, tag, text) => {
-    const node = document.createElement(tag);
-    node.textContent = text;
-    parent.append(node);
-    return node;
-  };
-  add(container, "h3", "Assistente Financeiro");
-  add(container, "p", "Pergunte por uma unidade. Sem datas, a consulta usa todo o histórico importado.");
-  const form = add(container, "form", "");
-  form.className = "dashboard-toolbar";
-  const label = add(form, "label", "Pergunta ");
-  const field = add(label, "input", "");
-  field.type = "text";
+  container.classList.add("fa-chat");
+  add(container,"h3","Assistente Financeiro","fa-heading");
+  const conversation = add(container,"div","","fa-transcript");
+  conversation.setAttribute("aria-label","Conversa");
+  conversation.setAttribute("role","region");
+  conversation.tabIndex = 0;
+  const welcome = add(conversation,"div","","fa-welcome");
+  add(welcome,"strong","Qual apartamento você quer analisar?");
+  add(welcome,"p","O assistente consulta todo o histórico importado quando você não indica um período.");
+  const form = add(container,"form","","fa-composer");
+  const field = add(form,"textarea","");
+  field.rows = 1;
   field.required = true;
   field.maxLength = 300;
-  field.placeholder = "Quero uma análise dos pagamentos do AP 104";
-  field.style.width = "min(32rem, 100%)";
-  const submit = add(form, "button", "Consultar");
-  submit.className = "action";
-  const status = add(container, "p", "");
-  status.setAttribute("role", "status");
-  const conversation = add(container, "div", "");
-  conversation.setAttribute("aria-label", "Conversa");
+  field.setAttribute("aria-label","Mensagem ao Assistente Financeiro");
+  field.placeholder = "Ex.: analise os pagamentos do AP 104";
+  const submit = add(form,"button","Enviar");
+  submit.type = "submit";
+  const status = add(container,"p","","fa-status");
+  status.setAttribute("role","status");
+  field.onkeydown = event => {
+    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+      event.preventDefault();
+      form.requestSubmit();
+    }
+  };
   let previous;
   form.onsubmit = async event => {
     event.preventDefault();
     if (submit.disabled || !active()) return;
     const question = field.value.trim();
     if (!question) return;
-    const turn = document.createElement("section");
-    conversation.prepend(turn);
-    add(turn, "h4", question);
+    welcome.remove();
+    const turn = add(conversation,"article","","fa-turn");
+    add(turn,"p",question,"fa-question");
+    const answer = add(turn,"div","","fa-answer");
+    const progress = add(answer,"p","Consultando o histórico…","fa-muted");
+    field.value = "";
+    turn.scrollIntoView({block:"start"});
     let input;
     try {
       input = parseQuestion(question, units, previous);
     } catch (error) {
-      add(turn,"p",error.message);
-      status.textContent = "Aguardando uma pergunta válida.";
+      progress.textContent = error.message;
+      status.textContent = error.message;
       return;
     }
+    status.textContent = progress.textContent;
     submit.disabled = true;
-    status.textContent = "Consultando o histórico…";
     try {
       const link = (await getDocFromServer(doc(db,"unit_payer_links",input.unit))).data();
       if (!active()) return;
@@ -178,18 +270,42 @@ export function renderFinancialAssistant(container, ctx) {
       const monthly = statements.filter(item => /^\d{4}-\d{2}$/.test(item.id)).map(item => ({id:item.id,data:item.data()}));
       const result = analyzePayments(input,invoices,monthly,linkedUnits,localDate.format(new Date()));
       previous = input;
-      field.value = "";
-      const {paid,open,review,bank,coverage,unavailable} = result;
-      const sum = records => records.every(item => cents(item.value))
-        ? amount(records.reduce((total,item) => total + item.value,0)) : "Valor indisponível";
-      add(turn,"p","AP " + input.unit + " · " + (input.from ? displayDay(input.from) + " a " + displayDay(input.to) : "Todo o histórico importado"));
+      progress.remove();
+      const {paid,open,cancelled,review,bank,coverage,unavailable} = result;
       const overdue = open.filter(item => item.overdue);
-      add(turn,"p",paid.length + " boletos pagos: " + sum(paid) + " · " + open.length + " em aberto: " + sum(open) + " · " + overdue.length + " vencidos: " + sum(overdue));
-      const activity = [...paid,...open,...review,...bank].map(item => item.date || item.due).filter(Boolean).sort();
-      if (activity.length) add(turn,"p","Registros localizados: " + displayDay(activity[0]) + " a " + displayDay(activity.at(-1)) + ".");
+      const pending = open.filter(item => !item.overdue);
+      add(answer,"h4","Apartamento " + input.unit);
+      add(answer,"p",input.from ? displayDay(input.from) + " a " + displayDay(input.to) : "Todo o histórico importado","fa-muted");
+      const cards = add(answer,"div","","fa-kpis");
+      const linked = linkedUnits.length === 1 && linkedUnits[0] === input.unit;
+      for (const [title, records, tone] of [["Pagos",paid,"paid"],["A vencer",pending,"open"],["Vencidos",overdue,"overdue"],["Para conferir",review,"review"]]) {
+        const card = add(cards,"div","","fa-kpi fa-" + tone);
+        add(card,"span",title);
+        const {total,missing} = summarizeValues(records);
+        const known = records.length - missing;
+        const usable = linked || tone === "review";
+        add(card,"strong",tone === "review" ? String(records.length) : !usable || !known && missing ? "—" : amount(total));
+        if (tone !== "review") {
+          add(card,"small",!usable ? "Vínculo a conferir" : records.length + " boleto(s)" +
+            (missing ? " · " + missing + " sem valor registrado" : ""));
+          if (known && missing) add(card,"small","Subtotal dos valores disponíveis");
+        }
+      }
+      if (![paid,open,cancelled,review,bank].some(records => records.length)) {
+        add(answer,"p","Nenhum lançamento localizado para a unidade no período.","fa-muted");
+      }
+      renderChart(answer,paid,open);
+      for (const [title, records] of [["Boletos pagos",paid],["Boletos a vencer",pending],["Boletos vencidos",overdue],
+          ["Boletos cancelados",cancelled],["Créditos associados no extrato",bank],["Pendências para conferência",review]]) {
+        renderRecords(answer,title,records);
+      }
+      const sources = add(answer,"details","","fa-sources");
+      add(sources,"summary","Cobertura e origem dos dados");
+      const activity = [...paid,...open,...cancelled,...review,...bank].map(item => item.date || item.due).filter(Boolean).sort();
+      if (activity.length) add(sources,"p","Registros localizados: " + displayDay(activity[0]) + " a " + displayDay(activity.at(-1)) + ".");
       const stamps = [...invoices.map(item => item.updatedAt),...monthly.map(item => item.data.statementUpdatedAt)]
         .flatMap(value => typeof value?.toMillis === "function" ? [value.toMillis()] : []);
-      if (stamps.length) add(turn,"p","Atualização mais recente entre as fontes: " + new Date(stamps.reduce((latest, stamp) => Math.max(latest, stamp))).toLocaleString("pt-BR",{timeZone:"America/Fortaleza"}));
+      if (stamps.length) add(sources,"p","Atualização mais recente entre as fontes: " + new Date(stamps.reduce((latest, stamp) => Math.max(latest, stamp))).toLocaleString("pt-BR",{timeZone:"America/Fortaleza"}));
       if (coverage.length) {
         coverage.sort((a,b) => a.start.localeCompare(b.start));
         const intervals = [];
@@ -199,28 +315,20 @@ export function renderFinancialAssistant(container, ctx) {
           if (!last || interval.start > nextDay) intervals.push({...interval});
           else if (interval.end > last.end) last.end = interval.end;
         }
-        add(turn,"p","Cobertura registrada do extrato: " + intervals.map(({start,end}) => displayDay(start) + " a " + displayDay(end)).join(" · "));
+        add(sources,"p","Cobertura registrada do extrato: " + intervals.map(({start,end}) => displayDay(start) + " a " + displayDay(end)).join(" · "));
         if (input.from && !intervals.some(({start,end}) => start <= input.from && end >= input.to)) {
-          add(turn,"p","Há datas do período solicitado sem cobertura confirmada do extrato.");
+          add(sources,"p","Há datas do período solicitado sem cobertura confirmada do extrato.");
         }
-      } else add(turn,"p","Extrato indisponível no período consultado.");
-      if (!payer || !linkedUnits.includes(input.unit)) add(turn,"p","O AP está sem vínculo cadastral confirmado com um pagador da Cora.");
-      if (payer && linkedUnits.length > 1) add(turn,"p","Pagador compartilhado: revise a atribuição dos boletos antes de somar valores ao apartamento.");
-      if (payer && linkedUnits.length === 1 && linkedUnits[0] === input.unit) add(turn,"p","Boletos localizados pelo vínculo cadastral atual. Pagos são filtrados pela data de pagamento; em aberto, pelo vencimento.");
-      if (unavailable) add(turn,"p",unavailable + " boleto(s) sem data válida para análise.");
-      for (const [title, records] of [["Pagos",paid],["Em aberto",open],["Créditos associados no extrato",bank],["Pendências para conferência",review]]) {
-        if (!records.length) continue;
-        const details = add(turn,"details","");
-        add(details,"summary",title + " (" + records.length + ")");
-        const rows = add(details,"ul","");
-        for (const item of records) {
-          add(rows,"li",[displayDay(item.date || item.due),item.type || (item.overdue ? "Vencido" : ""),amount(item.value),"Ref. " + item.ref].filter(Boolean).join(" · "));
-        }
-      }
+      } else add(sources,"p","Extrato indisponível no período consultado.");
+      if (!payer || !linkedUnits.includes(input.unit)) add(sources,"p","O AP está sem vínculo cadastral confirmado com um pagador da Cora.");
+      if (payer && linkedUnits.length > 1) add(sources,"p","Pagador compartilhado: revise a atribuição dos boletos antes de somar valores ao apartamento.");
+      if (payer && linkedUnits.length === 1 && linkedUnits[0] === input.unit) add(sources,"p","Boletos localizados pelo vínculo cadastral atual. Pagos são filtrados pela data de pagamento; em aberto, pelo vencimento.");
+      if (unavailable) add(sources,"p",unavailable + " boleto(s) sem data válida para análise.");
       status.textContent = "Consulta concluída.";
     } catch {
       if (active()) {
-        add(turn,"p","Não foi possível consultar os registros financeiros. Verifique seu acesso e tente novamente.");
+        answer.replaceChildren();
+        add(answer,"p","Não foi possível consultar os registros financeiros. Verifique seu acesso e tente novamente.");
         status.textContent = "Consulta interrompida.";
       }
     } finally {
