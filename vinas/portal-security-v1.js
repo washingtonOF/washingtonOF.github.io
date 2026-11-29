@@ -252,7 +252,7 @@ if(personal&&name==="Extratos"){
  content.append(view);
  const active=()=>view.isConnected&&auth.currentUser?.uid===user.uid&&financeKey===key&&financeTab===name;
  view.textContent="Carregando extrato…";
- import("./modules/resident-statement.mjs?v=3").then(module=>{
+ import("./modules/resident-statement.mjs?v=4").then(module=>{
   if(!active())return;
   view.replaceChildren();
   module.renderResidentStatement(view,{auth,db,doc,getDocFromServer,runTransaction,serverTimestamp,active,audit});
