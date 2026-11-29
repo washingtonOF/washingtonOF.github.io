@@ -204,7 +204,7 @@ function loadUserManagement(){const snapshot=latestUsersSnapshot,actor=auth.curr
 el("financeLogout").onclick=()=>run(()=>auditLogout());
 let financeKey="",financeTab="";
 let residentIdleTimer,lastSessionActivity=0,sessionClosing=false;
-function sessionIdleLimit(){return auditIdentity?.role==="master"||auditIdentity?.role==="administrative"||financeKey.endsWith(":administrative")?15*60000:20*60000;}
+function sessionIdleLimit(){return auditIdentity?.role==="master"||auditIdentity?.role==="administrative"||financeKey.endsWith(":administrative")?30*60000:40*60000;}
 function checkSessionIdle(){clearTimeout(residentIdleTimer);if(!auth.currentUser||sessionClosing||!lastSessionActivity)return;const remaining=sessionIdleLimit()-(Date.now()-lastSessionActivity);if(remaining>0){residentIdleTimer=setTimeout(checkSessionIdle,remaining);return;}sessionClosing=true;const actor=auth.currentUser.uid;const epoch=generation;auditLogout().catch(()=>{if(auth.currentUser?.uid===actor&&generation===epoch){sessionClosing=false;residentIdleTimer=setTimeout(checkSessionIdle,5000);}});}
 function resetResidentIdle(){if(!auth.currentUser||sessionClosing)return;if(lastSessionActivity&&Date.now()-lastSessionActivity>=sessionIdleLimit()){checkSessionIdle();return;}lastSessionActivity=Date.now();checkSessionIdle();}
 for(const event of ["pointerdown","keydown","touchstart"])document.addEventListener(event,e=>{if(e.isTrusted)resetResidentIdle();},{passive:true});
