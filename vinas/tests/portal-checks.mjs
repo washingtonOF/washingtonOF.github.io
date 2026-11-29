@@ -54,8 +54,8 @@ assert.deepEqual(parseQuestion("E em outubro de 2025?", units, all), {unit:"104"
 assert.deepEqual(parseQuestion("AP 601 de 01/01/2019 a 30/11/2026", units), {unit:"601",from:"2019-01-01",to:"2026-11-30"});
 assert.throws(() => parseQuestion("AP 104 em 31/02/2026", units));
 const titles = [
-  {id:"older",status:"PAID",paid_at:"2019-01-01",total_paid:23000},
-  {id:"unpaid",status:"OPEN",due_date:"2026-10-01",total_amount:25000},
+  {id:"older",status:"PAID",paid_at:"2019-01-01",created_at:"2018-12-20",total_paid:23000},
+  {id:"unpaid",status:"OPEN",due_date:"2026-10-01",created_at:"2026-09-15",total_amount:25000},
 ];
 const statements = [{id:"2026-06",data:{
   statementSchema:2,statementCoverageStart:"2026-06-01",statementCoverageEnd:"2026-06-30",
@@ -64,13 +64,13 @@ const statements = [{id:"2026-06",data:{
     {type:"credit",date:"2026-06-11",amountCents:30000,candidateUnits:["104","601"],invoiceMatched:true},
   ],
 }}];
-const result = analyzePayments(all,titles,statements,["104"],"2026-11-28");
+const result = analyzePayments(all,titles,statements,["104"],"2026-11-28","2018-01-01");
 assert.equal(result.paid[0].ref,"older");
 assert.equal(result.open[0].overdue,true);
 assert.equal(result.bank.length,1);
 assert.equal(result.review[0].type,"Crédito com atribuição pendente");
 assert.equal(analyzePayments(all,titles,[],units,"2026-11-28").paid.length,0);
-assert.equal(analyzePayments({...all,from:"2025-01-01"},titles,[],["104"],"2026-11-28").paid.length,0);
+assert.equal(analyzePayments({...all,from:"2025-01-01"},titles,[],["104"],"2026-11-28","2018-01-01").paid.length,0);
 console.log("PASS financial assistant dates, unlimited history and shared agreement attribution");
 
 const {statusDistribution,summarizeValues} = await import("../modules/financial-assistant.mjs");
@@ -92,3 +92,9 @@ assert.deepEqual(parseQuestion("até 28/11/2025",units,all,"2026-11-28"),{unit:"
 assert.throws(() => parseQuestion("desde 30/11/2026",units,all,"2026-11-28"));
 assert.throws(() => parseQuestion("de 28/11/2025 a 30/02/2026",units,all,"2026-11-28"));
 console.log("PASS financial assistant open-ended date queries");
+
+const reassigned = analyzePayments(all,titles,[],["104"],"2026-11-28","2026-01-01");
+assert.equal(reassigned.paid.length,0);
+assert.equal(reassigned.review[0].type,"Vínculo da unidade sem vigência comprovada na emissão");
+assert.equal(analyzePayments(all,titles,[],["104"],"2026-11-28").review.length,2);
+console.log("PASS invoices without historical attribution stay in review");

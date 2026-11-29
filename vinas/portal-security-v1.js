@@ -48,7 +48,7 @@ function renderFinancial(container,name,issuer=null){
   container.replaceChildren(view);
   view.textContent="Carregando assistente…";
   const active=()=>actor&&actor===auth.currentUser?.uid&&epoch===generation&&view.isConnected;
-  import("./modules/financial-assistant.mjs?v=4").then(module=>{
+  import("./modules/financial-assistant.mjs?v=5").then(module=>{
    if(!active())return;
    view.replaceChildren();
    module.renderFinancialAssistant(view,{active,units,db,doc,collection,getDocFromServer,getDocsFromServer,query,where,orderBy,documentId,startAfter,limit});
@@ -71,7 +71,7 @@ function renderFinancial(container,name,issuer=null){
  if(name==="Extratos"&&["Master","Administrativo"].includes(issuer?.profile)){
  const actor=auth.currentUser?.uid,epoch=generation;empty.textContent="Carregando extratos…";
  const active=()=>actor&&actor===auth.currentUser?.uid&&epoch===generation&&container.contains(empty)&&container.contains(toolbar);
- import("./modules/statement.mjs?v=11").then(m=>{if(active())m.renderStatement(container,issuer,{toolbar,period,empty,auth,db,getDocFromServer,doc,inspectStatement,downloadStatementXlsx,generation:()=>generation});}).catch(()=>{if(active())empty.textContent="Não foi possível carregar os extratos. Abra a opção novamente.";});
+ import("./modules/statement.mjs?v=12").then(m=>{if(active())m.renderStatement(container,issuer,{toolbar,period,empty,auth,db,getDocFromServer,doc,inspectStatement,downloadStatementXlsx,generation:()=>generation});}).catch(()=>{if(active())empty.textContent="Não foi possível carregar os extratos. Abra a opção novamente.";});
  }
  if(name==="Integração"){period.hidden=true;empty.textContent="Banco Cora: autenticação pendente. Nenhuma sincronização ativa."}
  container.append(empty);

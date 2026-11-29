@@ -1,5 +1,3 @@
-import {judicialAgreement} from "./statement-agreements.mjs";
-
 const monthNames = "janeiro fevereiro marco abril maio junho julho agosto setembro outubro novembro dezembro".split(" ");
 const money = new Intl.NumberFormat("pt-BR", {style:"currency", currency:"BRL"});
 const normalize = value => value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
@@ -71,7 +69,7 @@ async function readPages(ctx, ref, filters, active) {
   return [];
 }
 
-export function analyzePayments(input, invoices, statements, linkedUnits, today) {
+export function analyzePayments(input, invoices, statements, linkedUnits, today, linkedAt = null) {
   const inRange = value => value && (!input.from || value >= input.from) && (!input.to || value <= input.to);
   const paid = [], open = [], cancelled = [], review = [];
   let unavailable = 0;
@@ -87,6 +85,9 @@ export function analyzePayments(input, invoices, statements, linkedUnits, today)
     seen.add(invoice.id);
     const record = {ref:invoice.id, due, date:paidAt, value:status === "PAID" ? invoice.total_paid : invoice.total_amount, nominal:invoice.total_amount, status};
     if (linkedUnits.length !== 1 || linkedUnits[0] !== input.unit) review.push({...record, type:"Boleto com pagador vinculado a várias unidades"});
+    else if (!linkedAt || !day(invoice.created_at) || day(invoice.created_at) <= linkedAt) {
+      review.push({...record, type:"Vínculo da unidade sem vigência comprovada na emissão"});
+    }
     else if (status === "PAID") paid.push(record);
     else if (["OPEN","PENDING","LATE","OVERDUE"].includes(status)) open.push({...record, overdue:due < today});
     else if (["CANCELLED","CANCELED"].includes(status)) cancelled.push({...record, type:"Cancelado"});
@@ -102,8 +103,8 @@ export function analyzePayments(input, invoices, statements, linkedUnits, today)
     data.statementEntries.forEach((row, index) => {
       const date = day(row.date);
       if (!inRange(date) || row.type !== "credit") return;
-      const agreement = judicialAgreement(row);
-      const units = agreement ? ["104","601"] : [...new Set(Array.isArray(row.candidateUnits) ? row.candidateUnits : [])];
+      const agreement = row.attributionKind === "shared_agreement";
+      const units = [...new Set(Array.isArray(row.candidateUnits) ? row.candidateUnits : [])];
       if (!units.includes(input.unit)) return;
       const matched = !agreement && units.length === 1 && row.invoiceMatched === true &&
         (!row.matchStatus || row.matchStatus === "matched");
@@ -268,7 +269,10 @@ export function renderFinancialAssistant(container, ctx) {
       }).map(item => item.id);
       const invoices = invoiceDocs.map(item => ({id:item.id, ...item.data()}));
       const monthly = statements.filter(item => /^\d{4}-\d{2}$/.test(item.id)).map(item => ({id:item.id,data:item.data()}));
-      const result = analyzePayments(input,invoices,monthly,linkedUnits,localDate.format(new Date()));
+      const confirmedLink = links.docs.find(item => item.id === input.unit)?.data();
+      const stamp = confirmedLink?.updatedAt?.toMillis?.();
+      const linkedAt = Number.isFinite(stamp) ? localDate.format(new Date(stamp)) : null;
+      const result = analyzePayments(input,invoices,monthly,linkedUnits,localDate.format(new Date()),linkedAt);
       previous = input;
       progress.remove();
       const {paid,open,cancelled,review,bank,coverage,unavailable} = result;
@@ -329,7 +333,9 @@ export function renderFinancialAssistant(container, ctx) {
       } else add(sources,"p","Extrato indisponível no período consultado.");
       if (!payer || !linkedUnits.includes(input.unit)) add(sources,"p","O AP está sem vínculo cadastral confirmado com um pagador da Cora.");
       if (payer && linkedUnits.length > 1) add(sources,"p","Pagador compartilhado: revise a atribuição dos boletos antes de somar valores ao apartamento.");
-      if (payer && linkedUnits.length === 1 && linkedUnits[0] === input.unit) add(sources,"p","Boletos localizados pelo vínculo cadastral atual. Pagos são filtrados pela data de pagamento; em aberto, pelo vencimento.");
+      if (linked) add(sources,"p","Boletos anteriores ou emitidos no dia da última confirmação do vínculo ficam em revisão. Pagos são filtrados pela data de pagamento; em aberto, pelo vencimento.");
+      if (linked && linkedAt) add(sources,"p","Última confirmação do vínculo cadastral: " + displayDay(linkedAt) + ".");
+      if (linked && !linkedAt) add(sources,"p","Vínculo sem data registrada. Os boletos ficam em revisão.");
       if (unavailable) add(sources,"p",unavailable + " boleto(s) sem data válida para análise.");
       status.textContent = "Consulta concluída.";
     } catch {
