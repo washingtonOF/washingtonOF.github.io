@@ -141,3 +141,25 @@ assert.equal(officialBoletoLink({boletoUrl,boletoExpiresAt:{toMillis:()=>1000}},
 assert.equal(officialBoletoLink({boletoUrl:"https://cora.com.br.example.org/boleto.pdf"}),null);
 assert.equal(officialBoletoLink({boletoUrl:"http://cora.com.br/boleto.pdf"}),null);
 console.log("PASS official boleto links and expiration");
+
+const {residentStatementMonths, reserveStatement} = await import("../modules/resident-statement.mjs");
+assert.deepEqual(
+  residentStatementMonths(new Date("2027-01-01T01:00:00Z")).map(month => month.key),
+  ["2026-12", "2026-11"]
+);
+assert.deepEqual(
+  residentStatementMonths(new Date("2027-01-01T03:00:00Z")).map(month => month.key),
+  ["2027-01", "2026-12"]
+);
+let quota;
+const reserve = (active = () => true) => reserveStatement({}, {}, (_, update) => update({
+  get: async () => ({data: () => quota}),
+  set: (_, value) => {quota = value;},
+}), () => ({toMillis: () => Date.now()}), active);
+assert.equal(await reserve(), true);
+assert.equal(await reserve(), true);
+assert.equal(await reserve(), false);
+quota.previous = {toMillis: () => Date.now() - 8 * 24 * 60 * 60 * 1000};
+assert.equal(await reserve(() => false), false);
+assert.equal(await reserve(), true);
+console.log("PASS resident statement month boundaries and rolling quota");
