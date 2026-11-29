@@ -17,13 +17,44 @@ function day(value) {
 }
 const displayDay = value => value ? value.split("-").reverse().join("/") : "—";
 
+const cpfPattern = /\b(?:\d{3}\.\d{3}\.\d{3}-\d{2}|\d{11})\b/g;
+
+function validCpf(cpf) {
+  if (!cpf || new Set(cpf).size === 1) return false;
+  const digits = Array.from(cpf, Number);
+  return [9,10].every(size => {
+    const sum = digits.slice(0,size).reduce((total,digit,index) => total + digit * (size + 1 - index),0);
+    return ((sum * 10) % 11) % 10 === digits[size];
+  });
+}
+
+export function maskCpf(text) {
+  return text.replace(cpfPattern, value => "***.***.***-" + value.slice(-2));
+}
+
+export async function cpfPayerKey(cpf) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(cpf));
+  return Array.from(new Uint8Array(digest),byte => byte.toString(16).padStart(2,"0")).join("");
+}
+
 export function parseQuestion(question, units, previous, today = localDate.format(new Date())) {
-  const text = normalize(question);
+  const normalized = normalize(question);
+  const cpfs = [...new Set((normalized.match(cpfPattern) || []).map(value => value.replace(/\D/g,"")))];
+  const text = normalized.replace(cpfPattern," ");
   const references = [...text.matchAll(/\b(?:ap(?:to)?\.?|apartamento|unidade)\s*[:#-]?\s*(\d{3})\b/g)].map(match => match[1]);
-  const unit = references[0] || previous?.unit;
-  if (!units.includes(unit) || new Set(references).size > 1) {
-    throw new Error("Informe um apartamento válido. Exemplo: analise os pagamentos do AP 104.");
+  const explicitCpf = cpfs.length > 0 || /\bcpf\b/.test(normalized);
+  if (cpfs.length > 1 || (explicitCpf && !validCpf(cpfs[0]))) {
+    throw new Error("Informe um CPF válido com 11 dígitos.");
   }
+  if (explicitCpf && references.length) {
+    throw new Error("Escolha um CPF ou um apartamento para esta consulta.");
+  }
+  const cpf = cpfs[0] || (!references.length ? previous?.cpf : null);
+  const unit = references[0] || previous?.unit;
+  if ((!cpf && !units.includes(unit)) || new Set(references).size > 1) {
+    throw new Error("Informe um CPF válido ou um apartamento. Exemplo: analise os pagamentos do AP 104.");
+  }
+  const target = cpf ? {cpf} : {unit};
   const dates = [...text.matchAll(/\b(?:\d{4}-\d{2}-\d{2}|\d{2}\/\d{2}\/\d{4})\b/g)];
   if (dates.length) {
     const [first, last] = dates.map(match =>
@@ -36,7 +67,7 @@ export function parseQuestion(question, units, previous, today = localDate.forma
     if (dates.length > 2 || !first || (dates.length === 2 && !last) || from > to) {
       throw new Error("Informe um intervalo válido, com a data inicial antes da final.");
     }
-    return {unit, from, to};
+    return {...target, from, to};
   }
   const periods = [...text.matchAll(new RegExp(`\\b(${monthPattern})(?:\\s+(?:de\\s+)?(\\d{4}))?\\b|\\b(\\d{4})-(\\d{2})\\b`, "g"))];
   if (periods.length === 1) {
@@ -45,15 +76,15 @@ export function parseQuestion(question, units, previous, today = localDate.forma
     const month = isoMonth || String(monthNames.indexOf(name) + 1).padStart(2, "0");
     if (+month < 1 || +month > 12) throw new Error("Informe um mês válido.");
     const key = year + "-" + month;
-    return {unit, from:key + "-01", to:key + "-" + new Date(Date.UTC(+year, +month, 0)).getUTCDate()};
+    return {...target, from:key + "-01", to:key + "-" + new Date(Date.UTC(+year, +month, 0)).getUTCDate()};
   }
   const years = [...new Set(text.match(/\b(?:19|20)\d{2}\b/g))];
-  if (!periods.length && years.length === 1) return {unit, from:years[0] + "-01-01", to:years[0] + "-12-31"};
+  if (!periods.length && years.length === 1) return {...target, from:years[0] + "-01-01", to:years[0] + "-12-31"};
   if (periods.length || years.length || /\b(ultim[oa]s?|passad[oa]s?|semana|semestre|trimestre|mes|desde|ontem|hoje)\b/.test(text)) {
     throw new Error("Informe o mês e o ano, ou um intervalo com datas no formato DD/MM/AAAA.");
   }
-  if (!references.length && !/\b(todo|historico|completo)\b/.test(text)) return {...previous, unit};
-  return {unit, from:"", to:""};
+  if (!explicitCpf && !references.length && !/\b(todo|historico|completo)\b/.test(text)) return {...previous, ...target};
+  return {...target, from:"", to:""};
 }
 
 async function readPages(ctx, ref, filters, active) {
@@ -84,8 +115,8 @@ export function analyzePayments(input, invoices, statements, linkedUnits, today,
     if (seen.has(invoice.id)) continue;
     seen.add(invoice.id);
     const record = {ref:invoice.id, due, date:paidAt, value:status === "PAID" ? invoice.total_paid : invoice.total_amount, nominal:invoice.total_amount, status};
-    if (linkedUnits.length !== 1 || linkedUnits[0] !== input.unit) review.push({...record, type:"Boleto com pagador vinculado a várias unidades"});
-    else if (!linkedAt || !day(invoice.created_at) || day(invoice.created_at) <= linkedAt) {
+    if (!input.cpf && (linkedUnits.length !== 1 || linkedUnits[0] !== input.unit)) review.push({...record, type:"Boleto com pagador vinculado a várias unidades"});
+    else if (!input.cpf && (!linkedAt || !day(invoice.created_at) || day(invoice.created_at) <= linkedAt)) {
       review.push({...record, type:"Vínculo da unidade sem vigência comprovada na emissão"});
     }
     else if (status === "PAID") paid.push(record);
@@ -208,7 +239,7 @@ export function renderFinancialAssistant(container, ctx) {
   conversation.setAttribute("role","region");
   conversation.tabIndex = 0;
   const welcome = add(conversation,"div","","fa-welcome");
-  add(welcome,"strong","Qual apartamento você quer analisar?");
+  add(welcome,"strong","Qual CPF ou apartamento você quer analisar?");
   add(welcome,"p","O assistente consulta todo o histórico importado quando você não indica um período.");
   const form = add(container,"form","","fa-composer");
   const field = add(form,"textarea","");
@@ -216,7 +247,8 @@ export function renderFinancialAssistant(container, ctx) {
   field.required = true;
   field.maxLength = 300;
   field.setAttribute("aria-label","Mensagem ao Assistente Financeiro");
-  field.placeholder = "Ex.: analise os pagamentos do AP 104";
+  field.placeholder = "Ex.: boletos do CPF em 2026 ou pagamentos do AP 104";
+  field.autocomplete = "off";
   const submit = add(form,"button","Enviar");
   submit.type = "submit";
   const status = add(container,"p","","fa-status");
@@ -235,7 +267,7 @@ export function renderFinancialAssistant(container, ctx) {
     if (!question) return;
     welcome.remove();
     const turn = add(conversation,"article","","fa-turn");
-    add(turn,"p",question,"fa-question");
+    add(turn,"p",maskCpf(question),"fa-question");
     const answer = add(turn,"div","","fa-answer");
     const progress = add(answer,"p","Consultando o histórico…","fa-muted");
     field.value = "";
@@ -251,13 +283,13 @@ export function renderFinancialAssistant(container, ctx) {
     status.textContent = progress.textContent;
     submit.disabled = true;
     try {
-      const link = (await getDocFromServer(doc(db,"unit_payer_links",input.unit))).data();
+      const link = input.cpf ? null : (await getDocFromServer(doc(db,"unit_payer_links",input.unit))).data();
       if (!active()) return;
-      const payer = link?.payer || link?.payerKey || link?.payerId;
+      const payer = input.cpf ? await cpfPayerKey(input.cpf) : link?.payer || link?.payerKey || link?.payerId;
       const [invoiceDocs, links, statements] = await Promise.all([
         payer ? readPages(ctx,collection(db,"cora_invoice_private"),[where("payer","==",payer)],active) : [],
-        payer ? ctx.getDocsFromServer(collection(db,"unit_payer_links")) : {docs:[]},
-        readPages(ctx,collection(db,"finance_admin"),[
+        payer && !input.cpf ? ctx.getDocsFromServer(collection(db,"unit_payer_links")) : {docs:[]},
+        input.cpf ? [] : readPages(ctx,collection(db,"finance_admin"),[
           where(documentId(),">=",input.from ? input.from.slice(0,7) : "0000-00"),
           where(documentId(),"<=",input.to ? input.to.slice(0,7) : "9999-99"),
         ],active),
@@ -278,7 +310,7 @@ export function renderFinancialAssistant(container, ctx) {
       const {paid,open,cancelled,review,bank,coverage,unavailable} = result;
       const overdue = open.filter(item => item.overdue);
       const pending = open.filter(item => !item.overdue);
-      add(answer,"h4","Apartamento " + input.unit);
+      add(answer,"h4",input.cpf ? "Boletos do CPF " + maskCpf(input.cpf) : "Apartamento " + input.unit);
       add(answer,"p",input.from ? displayDay(input.from) + " a " + displayDay(input.to) : input.to ? "Até " + displayDay(input.to) : "Todo o histórico importado","fa-muted");
       const cards = add(answer,"div","","fa-kpis");
       const linked = linkedUnits.length === 1 && linkedUnits[0] === input.unit;
@@ -287,7 +319,7 @@ export function renderFinancialAssistant(container, ctx) {
         add(card,"span",title);
         const {total,missing} = summarizeValues(records);
         const known = records.length - missing;
-        const usable = linked || tone === "review";
+        const usable = input.cpf || linked || tone === "review";
         add(card,"strong",tone === "review" ? String(records.length) : !usable || !known && missing ? "—" : amount(total));
         if (tone !== "review") {
           add(card,"small",!usable ? "Vínculo a conferir" : records.length + " boleto(s)" +
@@ -296,7 +328,7 @@ export function renderFinancialAssistant(container, ctx) {
         }
       }
       if (![paid,open,cancelled,review,bank].some(records => records.length)) {
-        add(answer,"p","Nenhum lançamento localizado para a unidade no período.","fa-muted");
+        add(answer,"p",input.cpf ? "Nenhum boleto com esse CPF foi localizado no período." : "Nenhum lançamento localizado para a unidade no período.","fa-muted");
       }
       renderChart(answer,statusDistribution(paid,pending,overdue,cancelled));
       for (const [title, records] of [["Boletos pagos",paid],["Boletos a vencer",pending],["Boletos vencidos",overdue],
@@ -316,26 +348,30 @@ export function renderFinancialAssistant(container, ctx) {
           ? new Date(latest).toLocaleString("pt-BR",{timeZone:"America/Fortaleza"}) : "sem data registrada";
       };
       add(sources,"p","Boletos · atualização mais recente entre os registros do pagador: " + updated(invoices.map(item => item.updatedAt)));
-      add(sources,"p","Extrato · atualização mais recente entre os meses consultados: " + updated(monthly.map(item => item.data.statementUpdatedAt)));
-      if (coverage.length) {
-        coverage.sort((a,b) => a.start.localeCompare(b.start));
-        const intervals = [];
-        for (const interval of coverage) {
-          const last = intervals.at(-1);
-          const nextDay = last && new Date(Date.parse(last.end) + 86400000).toISOString().slice(0,10);
-          if (!last || interval.start > nextDay) intervals.push({...interval});
-          else if (interval.end > last.end) last.end = interval.end;
-        }
-        add(sources,"p","Cobertura registrada do extrato: " + intervals.map(({start,end}) => displayDay(start) + " a " + displayDay(end)).join(" · "));
-        if (input.from && !intervals.some(({start,end}) => start <= input.from && end >= input.to)) {
-          add(sources,"p","Há datas do período solicitado sem cobertura confirmada do extrato.");
-        }
-      } else add(sources,"p","Extrato indisponível no período consultado.");
-      if (!payer || !linkedUnits.includes(input.unit)) add(sources,"p","O AP está sem vínculo cadastral confirmado com um pagador da Cora.");
-      if (payer && linkedUnits.length > 1) add(sources,"p","Pagador compartilhado: revise a atribuição dos boletos antes de somar valores ao apartamento.");
-      if (linked) add(sources,"p","Boletos anteriores ou emitidos no dia da última confirmação do vínculo ficam em revisão. Pagos são filtrados pela data de pagamento; em aberto, pelo vencimento.");
-      if (linked && linkedAt) add(sources,"p","Última confirmação do vínculo cadastral: " + displayDay(linkedAt) + ".");
-      if (linked && !linkedAt) add(sources,"p","Vínculo sem data registrada. Os boletos ficam em revisão.");
+      if (input.cpf) {
+        add(sources,"p","Consulta pelo CPF registrado nos boletos importados da Cora. Pagos são filtrados pela data de pagamento; os demais, pelo vencimento.");
+      } else {
+        add(sources,"p","Extrato · atualização mais recente entre os meses consultados: " + updated(monthly.map(item => item.data.statementUpdatedAt)));
+        if (coverage.length) {
+          coverage.sort((a,b) => a.start.localeCompare(b.start));
+          const intervals = [];
+          for (const interval of coverage) {
+            const last = intervals.at(-1);
+            const nextDay = last && new Date(Date.parse(last.end) + 86400000).toISOString().slice(0,10);
+            if (!last || interval.start > nextDay) intervals.push({...interval});
+            else if (interval.end > last.end) last.end = interval.end;
+          }
+          add(sources,"p","Cobertura registrada do extrato: " + intervals.map(({start,end}) => displayDay(start) + " a " + displayDay(end)).join(" · "));
+          if (input.from && !intervals.some(({start,end}) => start <= input.from && end >= input.to)) {
+            add(sources,"p","Há datas do período solicitado sem cobertura confirmada do extrato.");
+          }
+        } else add(sources,"p","Extrato indisponível no período consultado.");
+        if (!payer || !linkedUnits.includes(input.unit)) add(sources,"p","O AP está sem vínculo cadastral confirmado com um pagador da Cora.");
+        if (payer && linkedUnits.length > 1) add(sources,"p","Pagador compartilhado: revise a atribuição dos boletos antes de somar valores ao apartamento.");
+        if (linked) add(sources,"p","Boletos anteriores ou emitidos no dia da última confirmação do vínculo ficam em revisão. Pagos são filtrados pela data de pagamento; em aberto, pelo vencimento.");
+        if (linked && linkedAt) add(sources,"p","Última confirmação do vínculo cadastral: " + displayDay(linkedAt) + ".");
+        if (linked && !linkedAt) add(sources,"p","Vínculo sem data registrada. Os boletos ficam em revisão.");
+      }
       if (unavailable) add(sources,"p",unavailable + " boleto(s) sem data válida para análise.");
       status.textContent = "Consulta concluída.";
     } catch {
