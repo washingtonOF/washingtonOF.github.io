@@ -132,3 +132,12 @@ assert.equal(cpfResult.open.length,1);
 assert.equal(cpfResult.review.length,0);
 assert.equal(cpfResult.bank.length,0);
 console.log("PASS CPF queries, payer key, mask and independent invoice totals");
+
+const {officialBoletoLink} = await import("../modules/invoices.mjs");
+const boletoUrl = "https://storage.googleapis.com/demo/boleto.pdf";
+assert.equal(officialBoletoLink({boletoUrl}),boletoUrl);
+assert.equal(officialBoletoLink({boletoUrl,boletoExpiresAt:{toMillis:()=>2000}},1000),boletoUrl);
+assert.equal(officialBoletoLink({boletoUrl,boletoExpiresAt:{toMillis:()=>1000}},1000),null);
+assert.equal(officialBoletoLink({boletoUrl:"https://cora.com.br.example.org/boleto.pdf"}),null);
+assert.equal(officialBoletoLink({boletoUrl:"http://cora.com.br/boleto.pdf"}),null);
+console.log("PASS official boleto links and expiration");
