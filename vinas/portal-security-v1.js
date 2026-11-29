@@ -1,6 +1,23 @@
 
 import {initializeApp} from "https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js";
 import {getAuth,GoogleAuthProvider,signInWithPopup,signInWithEmailAndPassword,createUserWithEmailAndPassword,sendEmailVerification,sendPasswordResetEmail,onAuthStateChanged,signOut,verifyBeforeUpdateEmail,reauthenticateWithCredential,EmailAuthProvider} from "https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js";
+// Fail before initializing Firebase if the portal is embedded or served in an insecure context.
+if (window.self !== window.top || !window.isSecureContext) {
+ const notice = document.createElement("main");
+ const heading = document.createElement("h1");
+ heading.textContent = "Abra o portal diretamente por HTTPS";
+ const link = document.createElement("a");
+ const secureUrl = new URL(window.location.href);
+ secureUrl.protocol = "https:";
+ link.href = secureUrl.href;
+ link.target = "_blank";
+ link.rel = "noopener noreferrer";
+ link.textContent = "Abrir o portal seguro";
+ notice.append(heading, link);
+ document.body.replaceChildren(notice);
+ throw new Error("Portal requires a secure top-level browsing context");
+}
+
 const app=initializeApp({apiKey:"AIzaSyAr7nCnvp__1lDlYgo9SHW02k34Ba7SGg4",authDomain:"vinnas-del-mar-finance.firebaseapp.com",projectId:"vinnas-del-mar-finance",storageBucket:"vinnas-del-mar-finance.firebasestorage.app",messagingSenderId:"445302387339",appId:"1:445302387339:web:0ad6fb7ea0757e5c025a8e"});
 import {getFirestore,doc,getDoc,setDoc,collection,onSnapshot,updateDoc,serverTimestamp,getDocFromServer,getDocsFromServer,query,where,writeBatch,orderBy,limit,addDoc,documentId,startAfter} from "https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js";
 // App Check is opt-in until the registered public reCAPTCHA Enterprise site key is configured.
