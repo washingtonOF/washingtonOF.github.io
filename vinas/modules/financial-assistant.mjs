@@ -52,7 +52,7 @@ export function parseQuestion(question, units, previous, today = localDate.forma
   const cpf = cpfs[0] || (!references.length ? previous?.cpf : null);
   const unit = references[0] || previous?.unit;
   if ((!cpf && !units.includes(unit)) || new Set(references).size > 1) {
-    throw new Error("Informe um CPF válido ou um apartamento. Exemplo: analise os pagamentos do AP 104.");
+    throw new Error("Informe um CPF válido ou o número do apartamento que deseja consultar.");
   }
   const target = cpf ? {cpf} : {unit};
   const dates = [...text.matchAll(/\b(?:\d{4}-\d{2}-\d{2}|\d{2}\/\d{2}\/\d{4})\b/g)];
@@ -247,7 +247,7 @@ export function renderFinancialAssistant(container, ctx) {
   field.required = true;
   field.maxLength = 300;
   field.setAttribute("aria-label","Mensagem ao Assistente Financeiro");
-  field.placeholder = "Ex.: boletos do CPF em 2026 ou pagamentos do AP 104";
+  field.placeholder = "Faça sua pergunta sobre pagamentos";
   field.autocomplete = "off";
   const submit = add(form,"button","Enviar");
   submit.type = "submit";
