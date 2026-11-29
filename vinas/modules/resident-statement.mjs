@@ -25,26 +25,54 @@ export async function reserveStatement(db, ref, runTransaction, serverTimestamp,
   });
 }
 
-function renderStatementGrid(container, month, counts) {
+export function validStatement(statement, month) {
+  const cents = value => Number.isSafeInteger(value) && value >= 0;
+  const date = value => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) && value.slice(0,7) === month;
+  if (statement?.schema !== 1 || !Array.isArray(statement.days) || !date(statement.from) || !date(statement.to) || statement.from > statement.to) return false;
+  const totals = {credit:0, debit:0};
+  let previous = "";
+  for (const row of statement.days) {
+    if (!date(row.date) || row.date <= previous || row.date < statement.from || row.date > statement.to ||
+        !cents(row.credit) || !cents(row.debit)) return false;
+    previous = row.date;
+    totals.credit += row.credit;
+    totals.debit += row.debit;
+  }
+  return ["credit","debit"].every(kind =>
+    cents(totals[kind]) && totals[kind] === statement.totalsCents?.[kind]);
+}
+
+function renderStatementGrid(container, month, statement) {
   const add = (tag, text, parent) => {
     const node = document.createElement(tag);
     if (text) node.textContent = text;
     parent.append(node);
     return node;
   };
-  const table = add("table", "", container);
-  table.className = "dashboard-table";
-  const caption = add("caption", "Resumo de boletos de " + month.label, table);
-  caption.style.cssText = "text-align:left;font-weight:600;padding:12px 0";
-  const head = add("tr", "", add("thead", "", table));
-  add("th", "Situação", head).scope = "col";
-  add("th", "Quantidade", head).scope = "col";
-  const body = add("tbody", "", table);
-  for (const [key, label] of Object.entries({paid:"Pagos", pending:"A vencer", overdue:"Vencidos", cancelled:"Cancelados", total:"Total"})) {
-    const row = add("tr", "", body);
-    add("th", label, row).scope = "row";
-    add("td", String(counts[key]), row);
+  const money = cents => (cents/100).toLocaleString("pt-BR",{style:"currency",currency:"BRL"});
+  const day = value => value.split("-").reverse().join("/");
+  const updatedAt = statement.sourceUpdatedAt?.toDate?.();
+  const totals = add("div","",container);
+  totals.className = "dashboard-kpis";
+  for (const [label,cents] of [["Entradas",statement.totalsCents.credit],["Saídas",statement.totalsCents.debit],["Resultado",statement.totalsCents.credit-statement.totalsCents.debit]]) {
+    const card = add("div",label,totals);
+    add("strong",money(cents),card);
   }
+  add("p","Cobertura: "+day(statement.from)+" a "+day(statement.to)
+    +(updatedAt ? " · Atualizado em "+updatedAt.toLocaleString("pt-BR",{timeZone}) : ""),container);
+  const table = add("table","",container);
+  table.className = "dashboard-table";
+  const caption = add("caption","Movimentações consolidadas de "+month.label,table);
+  caption.style.cssText = "text-align:left;font-weight:600;padding:12px 0";
+  const head = add("tr","",add("thead","",table));
+  for (const label of ["Data","Entradas","Saídas","Resultado do dia"]) add("th",label,head).scope="col";
+  const body = add("tbody","",table);
+  for (const entry of statement.days) {
+    const row = add("tr","",body);
+    add("th",day(entry.date),row).scope="row";
+    for (const amount of [entry.credit,entry.debit,entry.credit-entry.debit]) add("td",money(amount),row);
+  }
+  if (!statement.days.length) add("p","Sem movimentações na cobertura informada.",container);
 }
 
 export function renderResidentStatement(container, ctx) {
@@ -87,8 +115,8 @@ export function renderResidentStatement(container, ctx) {
     try {
       const snapshot = await getDocFromServer(doc(db, "finance_public", month.key));
       if (!active()) return;
-      const counts = snapshot.data()?.invoiceCounts;
-      if (!["paid", "pending", "overdue", "cancelled", "total"].every(key => Number.isSafeInteger(counts?.[key]) && counts[key] >= 0)) {
+      const statement = snapshot.data()?.bankStatement;
+      if (!validStatement(statement, month.key)) {
         status.textContent = "O extrato dessa competência ainda está indisponível. Caso necessário, solicite o extrato aos administradores.";
         return;
       }
@@ -102,7 +130,7 @@ export function renderResidentStatement(container, ctx) {
         return;
       }
       result.replaceChildren();
-      renderStatementGrid(result, month, counts);
+      renderStatementGrid(result, month, statement);
       status.textContent = "";
       audit("navigation", "Consulta de extrato do condomínio");
     } catch (error) {

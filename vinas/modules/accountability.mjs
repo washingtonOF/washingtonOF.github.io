@@ -43,7 +43,7 @@ function downloadPdf(encoded, title) {
 export function renderAccountability(container, ctx) {
   const {auth, db, collection, doc, getDocFromServer, getDocsFromServer,
     query, orderBy, startAfter, limit, writeBatch, serverTimestamp, active, canPublish, audit} = ctx;
-  add(container, "h3", "Prestação de contas");
+  add(container, "h3", ctx.title || "Prestação de contas");
   const publications = collection(db, "accountability_publications");
   const contents = collection(db, "accountability_contents");
   const feedback = add(container, "p");

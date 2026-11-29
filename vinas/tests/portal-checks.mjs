@@ -170,3 +170,12 @@ assert.equal(await encodeAccountabilityPdf(sample),"JVBERi0xLjQK");
 await assert.rejects(encodeAccountabilityPdf(new Blob(["not a PDF"])),/PDF válido/);
 await assert.rejects(encodeAccountabilityPdf({size:675001}),/675 KB/);
 console.log("PASS accountability PDF limit and signature");
+
+const {validStatement} = await import("../modules/resident-statement.mjs");
+const statement = {schema:1,from:"2026-11-01",to:"2026-11-28",days:[
+  {date:"2026-11-15",credit:12000,debit:5000},
+],totalsCents:{credit:12000,debit:5000}};
+assert.equal(validStatement(statement,"2026-11"), true);
+assert.equal(validStatement(statement,"2026-10"), false);
+assert.equal(validStatement({...statement,totalsCents:{credit:12001,debit:5000}},"2026-11"), false);
+console.log("PASS resident statement matches its period and daily totals");
