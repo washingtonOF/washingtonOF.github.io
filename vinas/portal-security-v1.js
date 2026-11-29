@@ -65,7 +65,7 @@ function renderFinancial(container,name,issuer=null){
   container.replaceChildren(view);
   view.textContent="Carregando assistente…";
   const active=()=>actor&&actor===auth.currentUser?.uid&&epoch===generation&&view.isConnected;
-  import("./modules/financial-assistant.mjs?v=6").then(module=>{
+  import("./modules/financial-assistant.mjs?v=7").then(module=>{
    if(!active())return;
    view.replaceChildren();
    module.renderFinancialAssistant(view,{active,units,db,doc,collection,getDocFromServer,getDocsFromServer,query,where,orderBy,documentId,startAfter,limit});
