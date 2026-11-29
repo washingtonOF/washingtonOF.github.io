@@ -26,16 +26,19 @@ jobs:
         run: for file in vinas/modules/*.mjs; do node --check "$file" || exit 1; done
       - name: Run portal regression checks
         run: node vinas/tests/portal-checks.mjs
-      - name: Build minified candidate
+      - name: Build minified portal candidate
         run: |
-          mkdir -p build-vinnas
-          npx --yes esbuild@0.25.12 vinas/portal-security-v1.js --minify --format=esm --target=es2022 --outfile=build-vinnas/portal-security-v1.min.js
-          node --input-type=module --check < build-vinnas/portal-security-v1.min.js
-          wc -c vinas/portal-security-v1.js build-vinnas/portal-security-v1.min.js
-          gzip -c vinas/portal-security-v1.js | wc -c
-          gzip -c build-vinnas/portal-security-v1.min.js | wc -c
+          mkdir -p build-vinnas/vinas
+          cp vinas/index.html vinas/*.css vinas/*.png vinas/*.svg vinas/*.jpg vinas/*.webp build-vinnas/vinas/
+          npx --yes esbuild@0.25.12 vinas/portal-security-v1.js --minify --format=esm --target=es2022 \
+            --outfile=build-vinnas/vinas/portal-security-v1.js
+          npx --yes esbuild@0.25.12 vinas/modules/*.mjs --minify --format=esm --target=es2022 \
+            --out-extension:.js=.mjs --outdir=build-vinnas/vinas/modules
+          node --input-type=module --check < build-vinnas/vinas/portal-security-v1.js
+          for file in build-vinnas/vinas/modules/*.mjs; do node --check "$file" || exit 1; done
+          test -z "$(find build-vinnas -name '*.map' -print -quit)"
       - uses: actions/upload-artifact@v4
         with:
           name: vinnas-minified-candidate
-          path: build-vinnas/portal-security-v1.min.js
+          path: build-vinnas/
           retention-days: 7

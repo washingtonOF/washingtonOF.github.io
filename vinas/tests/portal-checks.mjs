@@ -98,3 +98,19 @@ assert.equal(reassigned.paid.length,0);
 assert.equal(reassigned.review[0].type,"Vínculo da unidade sem vigência comprovada na emissão");
 assert.equal(analyzePayments(all,titles,[],["104"],"2026-11-28").review.length,2);
 console.log("PASS invoices without historical attribution stay in review");
+
+const guard = js.slice(js.indexOf("if (window.self !== window.top"), js.indexOf("const app=initializeApp"));
+const runGuard = (framed,isSecureContext) => {
+  const self = {};
+  let content;
+  vm.runInNewContext(guard,{
+    URL,
+    window:{self,top:framed ? {} : self,isSecureContext,location:{href:"http://example.test/vinas/"}},
+    document:{createElement:()=>({append(){}}),body:{replaceChildren(node){content=node;}}},
+  });
+  return content;
+};
+assert.equal(runGuard(false,true),undefined);
+assert.throws(()=>runGuard(true,true),/secure top-level/);
+assert.throws(()=>runGuard(false,false),/secure top-level/);
+console.log("PASS portal blocks insecure and embedded initialization");
