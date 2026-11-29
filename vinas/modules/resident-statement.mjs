@@ -51,28 +51,23 @@ function renderStatementGrid(container, month, statement) {
   };
   const money = cents => (cents/100).toLocaleString("pt-BR",{style:"currency",currency:"BRL"});
   const day = value => value.split("-").reverse().join("/");
-  const updatedAt = statement.sourceUpdatedAt?.toDate?.();
-  const totals = add("div","",container);
-  totals.className = "dashboard-kpis";
-  for (const [label,cents] of [["Entradas",statement.totalsCents.credit],["Saídas",statement.totalsCents.debit],["Resultado",statement.totalsCents.credit-statement.totalsCents.debit]]) {
-    const card = add("div",label,totals);
-    add("strong",money(cents),card);
-  }
-  add("p","Cobertura: "+day(statement.from)+" a "+day(statement.to)
-    +(updatedAt ? " · Atualizado em "+updatedAt.toLocaleString("pt-BR",{timeZone}) : ""),container);
   const table = add("table","",container);
   table.className = "dashboard-table";
   const caption = add("caption","Movimentações consolidadas de "+month.label,table);
   caption.style.cssText = "text-align:left;font-weight:600;padding:12px 0";
   const head = add("tr","",add("thead","",table));
-  for (const label of ["Data","Entradas","Saídas","Resultado do dia"]) add("th",label,head).scope="col";
+  for (const label of ["Data","Tipo","Valor"]) add("th",label,head).scope="col";
   const body = add("tbody","",table);
   for (const entry of statement.days) {
-    const row = add("tr","",body);
-    add("th",day(entry.date),row).scope="row";
-    for (const amount of [entry.credit,entry.debit,entry.credit-entry.debit]) add("td",money(amount),row);
+    for (const [type, value] of [["Entrada", entry.credit], ["Saída", entry.debit]]) {
+      if (value === 0) continue;
+      const row = add("tr","",body);
+      add("td",day(entry.date),row);
+      add("td",type,row);
+      add("td",money(value),row);
+    }
   }
-  if (!statement.days.length) add("p","Sem movimentações na cobertura informada.",container);
+  if (!body.children.length) add("p","Sem movimentações na cobertura informada.",container);
 }
 
 export function renderResidentStatement(container, ctx) {
@@ -101,7 +96,10 @@ export function renderResidentStatement(container, ctx) {
     result.replaceChildren();
     status.textContent = "";
   };
-  container.append(title, help, label, button, status, result);
+  const notice = document.createElement("p");
+  notice.className = "notice";
+  notice.textContent = "Esse extrato traz informações básicas. Caso precise de informações mais detalhadas, solicite à administração.";
+  container.append(title, help, label, button, notice, status, result);
 
   button.onclick = async () => {
     if (button.disabled || !active()) return;
