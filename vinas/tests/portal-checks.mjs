@@ -163,3 +163,10 @@ quota.previous = {toMillis: () => Date.now() - 8 * 24 * 60 * 60 * 1000};
 assert.equal(await reserve(() => false), false);
 assert.equal(await reserve(), true);
 console.log("PASS resident statement month boundaries and rolling quota");
+
+const {encodeAccountabilityPdf} = await import("../modules/accountability.mjs");
+const sample = new Blob(["%PDF-1.4\n"]);
+assert.equal(await encodeAccountabilityPdf(sample),"JVBERi0xLjQK");
+await assert.rejects(encodeAccountabilityPdf(new Blob(["not a PDF"])),/PDF válido/);
+await assert.rejects(encodeAccountabilityPdf({size:675001}),/675 KB/);
+console.log("PASS accountability PDF limit and signature");
