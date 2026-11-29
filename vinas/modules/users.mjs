@@ -1,15 +1,62 @@
-export function createUserManagement(ctx){const {auth,db,units,el,getDocFromServer,getDocsFromServer,doc,collection,setDoc,serverTimestamp}=ctx;
-function pendingDeleteButton(uid,email){const b=document.createElement("button");b.type="button";b.className="action";b.style.cssText="width:auto;color:#b91c1c;border-color:#efb4b4";b.textContent="Excluir cadastro";const actor=auth.currentUser?.uid;const ref=doc(db,"registration_delete_requests",uid);const refresh=async()=>{try{const snap=await getDocFromServer(ref);if(!b.isConnected||actor!==auth.currentUser?.uid)return;const state=snap.data()?.status;if(state==="queued"){b.disabled=true;b.textContent="Exclusão em processamento";}else if(state==="deleted"){b.disabled=true;b.textContent="Exclusão concluída — atualize a lista";}else if(state==="protected"){b.disabled=true;b.textContent="Conta protegida — exclusão recusada";}}catch(e){if(b.isConnected)b.title="Não foi possível consultar o status da exclusão";}};b.onclick=async()=>{if(!b.isConnected||actor!==auth.currentUser?.uid||!email)return;if(!confirm("Excluir definitivamente o cadastro pendente de "+email+"? A ficha do apartamento será preservada."))return;b.disabled=true;try{const existing=await getDocFromServer(ref);if(!existing.exists())await setDoc(ref,{email,status:"queued",requestedBy:actor,requestedAt:serverTimestamp()});b.textContent="Exclusão solicitada — aguardando servidor";await refresh();}catch(e){b.textContent="Falha ao solicitar exclusão";b.disabled=false;}};refresh();return b;}
+export function createUserManagement(ctx){const {auth,db,units,el,getDocFromServer,getDocsFromServer,doc,collection,setDoc,serverTimestamp,query,where,limit,isMaster}=ctx;
+function pendingDeleteButton(uid,email){const b=document.createElement("button");b.type="button";b.className="action";b.style.cssText="width:auto;color:#b91c1c;border-color:#efb4b4";b.textContent="Excluir cadastro";const actor=auth.currentUser?.uid;const ref=doc(db,"registration_delete_requests",uid);const refresh=async()=>{try{const snap=await getDocFromServer(ref);if(!b.isConnected||actor!==auth.currentUser?.uid)return;const state=snap.data()?.status;if(state==="queued"){b.disabled=true;b.textContent="Exclusão em processamento";}else if(state==="deleted"){b.disabled=true;b.textContent="Exclusão concluída — atualize a lista";}else if(state==="protected"){b.disabled=true;b.textContent="Conta protegida — exclusão recusada";}}catch(e){if(b.isConnected)b.title="Não foi possível consultar o status da exclusão";}};b.onclick=async()=>{if(!b.isConnected||actor!==auth.currentUser?.uid||!isMaster()||!email)return;if(!confirm("Excluir definitivamente o cadastro pendente de "+email+"? A ficha do apartamento será preservada."))return;b.disabled=true;try{const existing=await getDocFromServer(ref);if(!existing.exists())await setDoc(ref,{email,status:"queued",requestedBy:actor,requestedAt:serverTimestamp()});b.textContent="Exclusão solicitada — aguardando servidor";await refresh();}catch(e){b.textContent="Falha ao solicitar exclusão";b.disabled=false;}};refresh();return b;}
 function showUsers(snapshot){
+ if(!isMaster())return;
  const counts={pending:0,approved:0,revoked:0};snapshot.forEach(item=>{const s=item.data().status;if(Object.hasOwn(counts,s))counts[s]++});for(const s of Object.keys(counts))el(s+"Count").textContent=counts[s];
- const list=el("userList");const previous=list.querySelector('input')?.value||"";const previousFilter=list.querySelector('select')?.value||"all";list.replaceChildren();
+ const list=el("userList");const previousFilter=list.querySelector('select')?.value||"all";list.replaceChildren();
  const h=document.createElement("h2");h.textContent="Gestão de usuários e acessos";list.append(h);
  const note=document.createElement("p");note.textContent="Acompanhe a validação automática dos cadastros. AP 204 é exclusivo do Master; ADM somente AP 101 e 201.";list.append(note);
- const search=document.createElement("input");search.placeholder="Pesquisar nome, e-mail ou apartamento";search.value=previous;search.setAttribute("aria-label","Pesquisar usuários");search.style.cssText="padding:10px;border:1px solid #cbd9e7;border-radius:8px;width:min(100%,360px);margin:8px 8px 8px 0";list.append(search);
+ const deletion=document.createElement("section");
+ const deletionTitle=document.createElement("h3");deletionTitle.textContent="Excluir cadastro pendente";
+ const deletionForm=document.createElement("form");
+ const cpf=document.createElement("input");
+ cpf.placeholder="Informe o CPF";cpf.setAttribute("aria-label","CPF do cadastro");
+ cpf.inputMode="numeric";cpf.autocomplete="off";cpf.maxLength=14;cpf.required=true;
+ const lookup=document.createElement("button");lookup.type="submit";lookup.className="action";lookup.textContent="Buscar por CPF";
+ lookup.style.width="auto";
+ const deletionStatus=document.createElement("p");deletionStatus.setAttribute("role","status");
+ const deletionResult=document.createElement("div");
+ deletionForm.append(cpf,lookup);deletion.append(deletionTitle,deletionForm,deletionStatus,deletionResult);list.append(deletion);
+ cpf.oninput=()=>{deletionResult.replaceChildren();deletionStatus.textContent="";};
+ deletionForm.onsubmit=async event=>{
+  event.preventDefault();
+  if(lookup.disabled||!isMaster())return;
+  deletionResult.replaceChildren();
+  const typed=cpf.value.trim();
+  if(!/^(?:\d{11}|\d{3}\.\d{3}\.\d{3}-\d{2})$/.test(typed)){
+   deletionStatus.textContent="Informe um CPF de 11 dígitos, com ou sem pontuação.";
+   return;
+  }
+  const digits=typed.replace(/\D/g,"");
+  const actor=auth.currentUser?.uid,epoch=ctx.generation();
+  const active=()=>deletion.isConnected&&isMaster()&&actor===auth.currentUser?.uid&&epoch===ctx.generation()&&cpf.value.trim()===typed;
+  lookup.disabled=true;
+  deletionStatus.textContent="Buscando cadastro…";
+  try{
+   const claims=await getDocsFromServer(query(collection(db,"registration_claims"),where("cpf","==",digits),limit(2)));
+   if(!active())return;
+   if(claims.size!==1){
+    deletionStatus.textContent=claims.empty?"Nenhum cadastro localizado pelo CPF informado.":"Há mais de uma solicitação com esse CPF. Revise os cadastros antes de excluir.";
+    return;
+   }
+   const claim=claims.docs[0];
+   const snap=await getDocFromServer(doc(db,"users",claim.id));
+   if(!active())return;
+   const account=snap.data();
+   if(account?.status!=="pending"||typeof account.email!=="string"||account.email!==claim.data().email){
+    deletionStatus.textContent="A exclusão pelo portal está disponível apenas para cadastros pendentes com CPF registrado na solicitação.";
+    return;
+   }
+   deletionStatus.textContent="Cadastro pendente localizado.";
+   deletionResult.append(pendingDeleteButton(claim.id,account.email));
+  }catch{
+   if(active())deletionStatus.textContent="Não foi possível consultar o cadastro.";
+  }finally{lookup.disabled=false;}
+ };
  const filter=document.createElement("select");filter.setAttribute("aria-label","Situação do acesso");for(const [v,t] of [["all","Todas as solicitações"],["pending","Pendentes"]]){const o=document.createElement("option");o.value=v;o.textContent=t;filter.append(o)}filter.value=previousFilter;list.append(filter);
  const results=document.createElement("div");list.append(results);
  const activation=document.createElement("section");activation.style.marginTop="18px";list.append(activation);const activationTitle=document.createElement("h3");activationTitle.textContent="Pendentes de ativação do e-mail";const activationRows=document.createElement("div");const refresh=document.createElement("button");refresh.className="action";refresh.style.width="auto";refresh.textContent="Atualizar lista";activation.append(activationTitle,refresh,activationRows);
- async function loadActivation(){const actor=auth.currentUser?.uid,epoch=ctx.generation();refresh.disabled=true;activationRows.textContent="Consultando contas…";try{const records=await getDocsFromServer(collection(db,"registration_auth_inventory"));if(!activation.isConnected||actor!==auth.currentUser?.uid||epoch!==ctx.generation())return;activationRows.replaceChildren();const pending=records.docs.filter(d=>d.data().emailVerified===false&&!d.data().disabled);activationTitle.textContent="Pendentes de ativação do e-mail ("+pending.length+")";if(!pending.length)activationRows.textContent="Nenhuma conta pendente na última sincronização.";for(const record of pending){const data=record.data();const row=document.createElement("div");row.style.cssText="padding:12px;border-bottom:1px solid #dbe5ef";const name=document.createElement("strong");name.textContent=data.email||"E-mail indisponível";const state=document.createElement("p");state.textContent="Aguardando confirmação do e-mail"+(data.createdMillis?" · Cadastro: "+new Date(data.createdMillis).toLocaleString("pt-BR"):"");row.append(name,state,pendingDeleteButton(record.id,data.email));activationRows.append(row);}const note=document.createElement("small");note.textContent="Lista sincronizada periodicamente; atualizar consulta os dados já importados.";activationRows.append(note);}catch(e){if(activation.isConnected)activationRows.textContent="Consulta indisponível. Verifique as regras do Firebase e a sincronização.";}finally{refresh.disabled=false;}}refresh.onclick=loadActivation;loadActivation();
+ async function loadActivation(){const actor=auth.currentUser?.uid,epoch=ctx.generation();refresh.disabled=true;activationRows.textContent="Consultando contas…";try{const records=await getDocsFromServer(collection(db,"registration_auth_inventory"));if(!activation.isConnected||actor!==auth.currentUser?.uid||epoch!==ctx.generation())return;activationRows.replaceChildren();const pending=records.docs.filter(d=>d.data().emailVerified===false&&!d.data().disabled);activationTitle.textContent="Pendentes de ativação do e-mail ("+pending.length+")";if(!pending.length)activationRows.textContent="Nenhuma conta pendente na última sincronização.";for(const record of pending){const data=record.data();const row=document.createElement("div");row.style.cssText="padding:12px;border-bottom:1px solid #dbe5ef";const name=document.createElement("strong");name.textContent=data.email||"E-mail indisponível";const state=document.createElement("p");state.textContent="Aguardando confirmação do e-mail"+(data.createdMillis?" · Cadastro: "+new Date(data.createdMillis).toLocaleString("pt-BR"):"");row.append(name,state);activationRows.append(row);}const note=document.createElement("small");note.textContent="Lista sincronizada periodicamente; atualizar consulta os dados já importados.";activationRows.append(note);}catch(e){if(activation.isConnected)activationRows.textContent="Consulta indisponível. Verifique as regras do Firebase e a sincronização.";}finally{refresh.disabled=false;}}refresh.onclick=loadActivation;loadActivation();
  const review=document.createElement("section");review.style.marginTop="18px";list.append(review);
  const reviewTitle=document.createElement("h3");reviewTitle.textContent="Solicitações de cadastro";review.append(reviewTitle);
  const reviewButton=document.createElement("button");reviewButton.type="button";reviewButton.textContent="Consultar solicitações";review.append(reviewButton);
@@ -58,14 +105,14 @@ function showUsers(snapshot){
  }).catch(()=>{registryRows.textContent="Não foi possível consultar os cadastros das unidades."});
 
  const actor=auth.currentUser?.uid,epoch=ctx.generation();
- function draw(){results.replaceChildren();const q=search.value.trim().toLowerCase();let found=0;
- for(const item of snapshot.docs){const data=item.data();if(data.status!=="pending")continue;if(filter.value!=="all"&&data.status!==filter.value)continue;if(q&&![data.name,data.email,data.unit].some(v=>String(v||"").toLowerCase().includes(q)))continue;found++;
+ function draw(){results.replaceChildren();let found=0;
+ for(const item of snapshot.docs){const data=item.data();if(data.status!=="pending")continue;if(filter.value!=="all"&&data.status!==filter.value)continue;found++;
  const row=document.createElement("section");row.style.cssText="padding:16px 0;border-bottom:1px solid #dbe5ef";
  const label=document.createElement("strong");label.textContent=data.name||data.email||"Usuário";row.append(label);
  const info=document.createElement("p");info.textContent=(data.email||"")+" · "+({pending:"Pendente",approved:"Autorizado",revoked:"Revogado"}[data.status]||"Desconhecido")+" · "+(data.role==="administrative"?"ADM":data.role==="resident"?"Condômino":"Sem perfil");row.append(info);
-if(data.status==="pending")row.append(pendingDeleteButton(item.id,data.email));results.append(row);
+results.append(row);
  }if(!found)results.textContent="Nenhum usuário encontrado.";
- }search.oninput=draw;filter.onchange=draw;draw();
+ }filter.onchange=draw;draw();
 }
 
 return {showUsers};}
