@@ -25,25 +25,17 @@ export async function reserveStatement(db, ref, runTransaction, serverTimestamp,
   });
 }
 
-function prepareDocument(popup, month, counts) {
-  const doc = popup.document;
-  doc.title = "Extrato consolidado – Vinnas Del Mar";
-  doc.documentElement.lang = "pt-BR";
-  const style = doc.createElement("style");
-  style.textContent = "body{font:16px system-ui;color:#14243b;margin:2rem auto;padding:0 1rem;max-width:42rem}table{border-collapse:collapse}th,td{padding:.6rem;border:1px solid #9aa8b8;text-align:left}@media print{button{display:none}}";
-  doc.head.append(style);
-  const add = (tag, value, parent = doc.body) => {
-    const node = doc.createElement(tag);
-    node.textContent = value;
+function renderStatementGrid(container, month, counts) {
+  const add = (tag, text, parent) => {
+    const node = document.createElement(tag);
+    if (text) node.textContent = text;
     parent.append(node);
     return node;
   };
-  add("h1", "Condomínio Vinnas Del Mar");
-  add("h2", "Extrato consolidado de boletos");
-  add("p", "Competência: " + month.label);
-  add("p", "Emissão: " + new Date().toLocaleString("pt-BR", {timeZone}));
-  add("p", "Resumo de quantidades de boletos do condomínio.");
-  const table = add("table", "");
+  const table = add("table", "", container);
+  table.className = "dashboard-table";
+  const caption = add("caption", "Resumo de boletos de " + month.label, table);
+  caption.style.cssText = "text-align:left;font-weight:600;padding:12px 0";
   const head = add("tr", "", add("thead", "", table));
   add("th", "Situação", head).scope = "col";
   add("th", "Quantidade", head).scope = "col";
@@ -53,7 +45,6 @@ function prepareDocument(popup, month, counts) {
     add("th", label, row).scope = "row";
     add("td", String(counts[key]), row);
   }
-  add("button", "Imprimir ou salvar PDF").onclick = () => popup.print();
 }
 
 export function renderResidentStatement(container, ctx) {
@@ -61,7 +52,7 @@ export function renderResidentStatement(container, ctx) {
   const title = document.createElement("h2");
   title.textContent = "Extrato do condomínio";
   const help = document.createElement("p");
-  help.textContent = "Selecione o mês atual ou o anterior. Cada conta pode emitir até dois extratos a cada sete dias.";
+  help.textContent = "Selecione o mês.";
   const label = document.createElement("label");
   label.textContent = "Competência ";
   const select = document.createElement("select");
@@ -75,56 +66,53 @@ export function renderResidentStatement(container, ctx) {
   button.textContent = "Solicitar extrato";
   const status = document.createElement("p");
   status.setAttribute("role", "status");
-  container.append(title, help, label, button, status);
+  const result = document.createElement("div");
+  result.className = "dashboard-scroll";
+  result.setAttribute("aria-label", "Planilha do extrato");
+  select.onchange = () => {
+    result.replaceChildren();
+    status.textContent = "";
+  };
+  container.append(title, help, label, button, status, result);
 
   button.onclick = async () => {
     if (button.disabled || !active()) return;
     const month = residentStatementMonths().find(item => item.key === select.value);
     if (!month) {
-      status.textContent = "Só é possível emitir extratos do mês atual e do anterior. Para outro período, solicite aos administradores.";
+      status.textContent = "Atualize a página e selecione o mês.";
       return;
     }
-    const popup = window.open("", "_blank");
-    if (!popup) {
-      status.textContent = "Permita a abertura de janelas para emitir o extrato.";
-      return;
-    }
-    popup.opener = null;
-    popup.document.body.textContent = "Preparando extrato…";
-    button.disabled = true;
-    status.textContent = "Preparando extrato…";
-    let issued = false;
+    button.disabled = select.disabled = true;
+    status.textContent = "Consultando extrato…";
     try {
       const snapshot = await getDocFromServer(doc(db, "finance_public", month.key));
-      if (!active() || popup.closed) return;
+      if (!active()) return;
       const counts = snapshot.data()?.invoiceCounts;
       if (!["paid", "pending", "overdue", "cancelled", "total"].every(key => Number.isSafeInteger(counts?.[key]) && counts[key] >= 0)) {
-        status.textContent = "O extrato dessa competência ainda está indisponível. Caso necessário, solicite aos administradores.";
+        status.textContent = "O extrato dessa competência ainda está indisponível. Caso necessário, solicite o extrato aos administradores.";
         return;
       }
-      issued = await reserveStatement(
+      const allowed = await reserveStatement(
         db, doc(db, "resident_statement_quota", auth.currentUser.uid),
-        runTransaction, serverTimestamp, () => active() && !popup.closed
+        runTransaction, serverTimestamp, active
       );
-      if (!active() || popup.closed) return;
-      if (!issued) {
+      if (!active()) return;
+      if (!allowed) {
         status.textContent = limitMessage;
         return;
       }
-      popup.document.body.replaceChildren();
-      prepareDocument(popup, month, counts);
-      status.textContent = "Extrato emitido.";
-      audit("pdf", "Extrato do condomínio");
+      result.replaceChildren();
+      renderStatementGrid(result, month, counts);
+      status.textContent = "";
+      audit("navigation", "Consulta de extrato do condomínio");
     } catch (error) {
-      issued = false;
       if (active()) {
         status.textContent = error.code === "permission-denied"
-          ? "A emissão ainda não está habilitada para este acesso. Solicite o extrato aos administradores."
-          : "Não foi possível emitir o extrato. Tente novamente ou solicite aos administradores.";
+          ? "A consulta ainda não está habilitada para este acesso. Solicite o extrato aos administradores."
+          : "Não foi possível consultar o extrato. Tente novamente ou solicite aos administradores.";
       }
     } finally {
-      if (!issued || !active()) popup.close();
-      button.disabled = false;
+      button.disabled = select.disabled = false;
     }
   };
 }
