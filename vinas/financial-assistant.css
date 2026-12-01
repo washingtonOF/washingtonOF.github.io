@@ -111,3 +111,26 @@
   .fa-kpis { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .fa-chat .fa-question { max-width:92%; }
 }
+
+.fa-mentions {
+  grid-column:1 / -1;
+  display:grid;
+  gap:.35rem;
+  max-height:13rem;
+  overflow:auto;
+  padding:.35rem;
+  border:1px solid #dce5ee;
+  border-radius:10px;
+  background:#fff;
+}
+.fa-mentions[hidden] { display:none; }
+.fa-mention-option {
+  width:100%!important;
+  justify-content:flex-start!important;
+  text-align:left;
+  border:1px solid #dce5ee!important;
+  background:#f7fafc!important;
+  color:#173b60!important;
+  font-weight:600;
+}
+.fa-mention-option:hover { background:#e8f1fa!important; }

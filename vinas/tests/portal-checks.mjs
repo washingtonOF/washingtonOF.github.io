@@ -133,6 +133,23 @@ assert.equal(cpfResult.review.length,0);
 assert.equal(cpfResult.bank.length,0);
 console.log("PASS CPF queries, payer key, mask and independent invoice totals");
 
+const mentioned = parseQuestion("Quanto movimentou @Maria?",units,{cpf:sampleCpf},"2026-11-29");
+assert.deepEqual(mentioned,{cpf:sampleCpf});
+const payerKey = await cpfPayerKey(sampleCpf);
+const cpfMovements = analyzePayments(
+  {...mentioned,payerKey},[],[{
+    id:"2026-11",data:{statementSchema:2,statementCoverageStart:"2026-11-01",statementCoverageEnd:"2026-11-30",
+      statementEntries:[
+        {entryId:"pix-in",date:"2026-11-03",type:"credit",transactionType:"PIX",amountCents:15000,counterPartyKey:payerKey},
+        {entryId:"pix-out",date:"2026-11-04",type:"debit",transactionType:"PIX",amountCents:7000,counterPartyKey:payerKey},
+        {entryId:"other",date:"2026-11-05",type:"credit",transactionType:"PIX",amountCents:9000,counterPartyKey:"another-payer"},
+      ]}
+  }],[],"2026-11-29");
+assert.equal(cpfMovements.bank.length,2);
+assert.deepEqual(cpfMovements.bank.map(item=>item.type),["Saída · PIX","Entrada · PIX"]);
+console.log("PASS @ resident selection context and CPF-linked incoming/outgoing PIX filtering");
+
+
 const {officialBoletoLink} = await import("../modules/invoices.mjs");
 const boletoUrl = "https://storage.googleapis.com/demo/boleto.pdf";
 assert.equal(officialBoletoLink({boletoUrl}),boletoUrl);
