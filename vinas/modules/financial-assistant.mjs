@@ -69,7 +69,7 @@ export function parseQuestion(question, units, previous, today = localDate.forma
     }
     return {...target, from, to};
   }
-  const periods = [...text.matchAll(new RegExp(`\\b(${monthPattern})(?:\s+(?:de\s+)?(\\d{4}))?\\b|\\b(\\d{4})-(\\d{2})\\b`, "g"))];
+  const periods = [...text.matchAll(new RegExp(`\\b(${monthPattern})(?:\\s+(?:de\\s+)?(\\d{4}))?\\b|\\b(\\d{4})-(\\d{2})\\b`, "g"))];
   if (periods.length === 1) {
     const [, name, namedYear, isoYear, isoMonth] = periods[0];
     const year = isoYear || namedYear || today.slice(0, 4);
