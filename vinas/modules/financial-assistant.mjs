@@ -89,7 +89,7 @@ export function parseQuestion(question, units, previous, today = localDate.forma
 
 
 
-const broadStopWords = new Set(["a","ao","aos","as","com","da","das","de","do","dos","e","em","no","na","nos","nas","o","os","para","por","que","um","uma","uns","umas","nesse","neste","nessa","nesta","dia","qual","quais","me","mostre","mostrar","quero","pesquisa","pesquisar","buscar","busca"]);
+const broadStopWords = new Set(["a","ao","aos","as","com","da","das","de","do","dos","e","em","no","na","nos","nas","o","os","para","por","que","um","uma","uns","umas","nesse","neste","nessa","nesta","dia","valor","reais","qual","quais","me","mostre","mostrar","quero","pesquisa","pesquisar","buscar","busca"]);
 export function broadQuerySpec(question) {
   const original = normalize(String(question || ""));
   const dates = [];
