@@ -123,7 +123,7 @@ export function broadQuerySpec(question) {
 
 function tokenFound(token, text) {
   if (text.includes(token)) return true;
-  const singular = token.replace(/(amentos|imentos|acoes|icoes|s)$/,"").replace(/oes$/,"ao");
+  const singular = token.replace(/s$/,"");
   if (singular !== token && singular.length >= 3 && text.includes(singular)) return true;
   return false;
 }
