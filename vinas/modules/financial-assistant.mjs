@@ -378,7 +378,7 @@ async function performBroadSearch(question,answer,status,ctx,active) {
     const paid = statusText==="PAID";
     const dateValue = paid?day(data.paid_at):day(data.due_date);
     const value = paid?data.total_paid:data.total_amount;
-    const statusLabel = paid?"Pago · pagamento efetuado":(["OPEN","PENDING"].includes(statusText)?"Em aberto · a vencer":(["LATE","OVERDUE"].includes(statusText)?"Vencido":(["CANCELLED","CANCELED"].includes(statusText)?"Cancelado":statusText||"Situação não informada"));
+    const statusLabel = paid ? "Pago · pagamento efetuado" : ["OPEN","PENDING"].includes(statusText) ? "Em aberto · a vencer" : ["LATE","OVERDUE"].includes(statusText) ? "Vencido" : ["CANCELLED","CANCELED"].includes(statusText) ? "Cancelado" : statusText || "Situação não informada";
     const name = payer.name||residentNames;
     const summary = (name?name+" · ":"")+"Boleto "+statusLabel+(units.length===1?" · AP "+units[0]:"");
     const searchable = [name,residentNames,statusLabel,statusText,data.id,item.id,data.due_date,data.paid_at,dateValue,amount(value),String(value??"")].join(" ");
