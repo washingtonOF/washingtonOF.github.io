@@ -133,7 +133,7 @@ export function analyzePayments(input, invoices, statements, linkedUnits, today,
     if (start && end && start <= end) coverage.push({start, end});
     data.statementEntries.forEach((row, index) => {
       const date = day(row.date);
-      if (!inRange(date) || row.type !== "credit") return;
+      if (!inRange(date) || (row.type !== "credit" && !(input.cpf && row.type === "debit"))) return;
       const reference = row.entryId || statement.id + " · linha " + (index + 1);
       if (input.cpf && input.payerKey && row.counterPartyKey === input.payerKey) {
         bank.push({ref:reference,date,value:row.amountCents,
@@ -219,7 +219,7 @@ function renderRecords(parent, title, records) {
   scroll.setAttribute("aria-label",title);
   const table = add(scroll,"table","");
   const header = add(table.createTHead(),"tr","");
-  for (const label of ["Vencimento","Pagamento ou crédito","Situação","Valor","Referência"]) {
+  for (const label of ["Vencimento","Pagamento ou movimentação","Situação","Valor","Referência"]) {
     add(header,"th",label).scope = "col";
   }
   const body = table.createTBody();
@@ -389,7 +389,7 @@ export function renderFinancialAssistant(container, ctx) {
       }
       renderChart(answer,statusDistribution(paid,pending,overdue,cancelled));
       for (const [title, records] of [["Boletos pagos",paid],["Boletos a vencer",pending],["Boletos vencidos",overdue],
-          ["Boletos cancelados",cancelled],["Créditos associados no extrato",bank],["Pendências para conferência",review]]) {
+          ["Boletos cancelados",cancelled],["Movimentações no extrato",bank],["Pendências para conferência",review]]) {
         renderRecords(answer,title,records);
       }
       const sources = add(answer,"details","","fa-sources");
