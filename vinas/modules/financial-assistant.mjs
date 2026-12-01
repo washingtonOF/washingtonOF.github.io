@@ -143,8 +143,24 @@ export function broadMatchScore(spec, searchable, dateValue = "", valueCents = n
   if (spec.tokens?.length && !hits) return 0;
   if (!spec.tokens?.length) return 2;
   const phrase = spec.tokens.join(" ");
+  const escaped = phrase.replace(/[.*+?^${}()|[\]\\]/g,"\\  const hits = (spec.tokens || []).filter(token => tokenFound(token,text)).length;
+  if (spec.tokens?.length && !hits) return 0;
+  if (!spec.tokens?.length) return 2;
+  const phrase = spec.tokens.join(" ");
   if (phrase.length >= 3 && text.includes(phrase)) return 3;
-  return hits === spec.tokens.length ? 2 : 1;
+  return hits === spec.tokens.length ? 2 : 1;");
+  if (phrase.length >= 3 && new RegExp("\\\\b"+escaped+"\\\\b").test(text)) return 3;
+  const everyWholeToken = spec.tokens.every(token => {
+    const singular = token.replace(/s$/,"");
+    const candidate = singular.replace(/[.*+?^${}()|[\]\\]/g,"\\  const hits = (spec.tokens || []).filter(token => tokenFound(token,text)).length;
+  if (spec.tokens?.length && !hits) return 0;
+  if (!spec.tokens?.length) return 2;
+  const phrase = spec.tokens.join(" ");
+  if (phrase.length >= 3 && text.includes(phrase)) return 3;
+  return hits === spec.tokens.length ? 2 : 1;");
+    return new RegExp("\\\\b"+candidate+"\\\\b").test(text);
+  });
+  return hits === spec.tokens.length && everyWholeToken ? 2 : 1;
 }
 
 async function readPages(ctx, ref, filters, active) {
