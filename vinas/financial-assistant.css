@@ -258,3 +258,19 @@
   .fa-kpis { gap:.45rem; }
   .fa-kpi { padding:.6rem; }
 }
+
+
+/* Ação de exportação do relatório */
+.fa-chat .fa-pdf-button {
+  justify-self:start;
+  margin:.75rem 0 1rem;
+  padding:.7rem 1rem;
+  border:1px solid #174c77;
+  border-radius:12px;
+  background:#174c77;
+  color:#fff;
+  font:inherit;
+  font-weight:700;
+  cursor:pointer;
+}
+.fa-chat .fa-pdf-button:hover { background:#103b60; }
