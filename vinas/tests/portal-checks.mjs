@@ -47,6 +47,21 @@ assert.ok(js.includes('ReCaptchaEnterpriseProvider'));
 console.log('PASS App Check configuration markers');
 
 const {parseQuestion, analyzePayments} = await import("../modules/financial-assistant.mjs");
+
+const {broadQuerySpec,broadMatchScore} = await import("../modules/financial-assistant.mjs");
+const partialName = broadQuerySpec("mari");
+assert.equal(broadMatchScore(partialName,"Maria da Silva"),1,"partial name is not labeled exact");
+const exactName = broadQuerySpec("Maria Silva");
+assert.equal(broadMatchScore(exactName,"Maria Silva · AP 104"),3,"complete name phrase is exact");
+const broadDay = broadQuerySpec("pagamentos efetuados em 15/11/2026 no valor de R$ 150,00");
+assert.deepEqual(broadDay.dates,[{year:"2026",month:"11",day:"15"}]);
+assert.equal(broadDay.amountCents,15000);
+assert.equal(broadMatchScore(broadDay,"Pagamento efetuado · PIX","2026-11-15",15000),2);
+assert.equal(broadMatchScore(broadDay,"Pagamento efetuado · PIX","2026-11-16",15000),0,"date filter excludes other days");
+assert.equal(broadMatchScore(broadDay,"Pagamento efetuado · PIX","2026-11-15",14999),0,"amount filter excludes other values");
+assert.equal(broadMatchScore(broadQuerySpec("R$ 150,00"),"Movimentação PIX","2026-11-15",15000),2);
+console.log("PASS broad search partial names, exact names, date and amount filters");
+
 const units = ["104","601"];
 const all = parseQuestion("Quero uma análise dos pagamentos do AP 104", units);
 assert.deepEqual(all, {unit:"104", from:"", to:""});
