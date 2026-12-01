@@ -99,7 +99,11 @@ export function broadQuerySpec(question) {
     const year = match[1] || match[6] || "";
     const month = match[2] || match[5];
     const dayOfMonth = match[3] || match[4];
-    if (+month < 1 || +month > 12 || +dayOfMonth < 1 || +dayOfMonth > 31) {
+    const checkYear = year ? Number(year) : 2000;
+    const checkDate = new Date(Date.UTC(checkYear,Number(month)-1,Number(dayOfMonth)));
+    if (+month < 1 || +month > 12 || +dayOfMonth < 1 || +dayOfMonth > 31 ||
+        checkDate.getUTCFullYear() !== checkYear || checkDate.getUTCMonth() !== Number(month)-1 ||
+        checkDate.getUTCDate() !== Number(dayOfMonth)) {
       throw new Error("Informe uma data válida para a pesquisa ampla.");
     }
     dates.push({year,month,day:dayOfMonth});
