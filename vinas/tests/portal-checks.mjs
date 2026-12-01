@@ -54,6 +54,7 @@ assert.equal(broadMatchScore(partialName,"Maria da Silva"),1,"partial name is no
 const exactName = broadQuerySpec("Maria Silva");
 assert.equal(broadMatchScore(exactName,"Maria Silva · AP 104"),3,"complete name phrase is exact");
 const broadDay = broadQuerySpec("pagamentos efetuados em 15/11/2026 no valor de R$ 150,00");
+assert.throws(() => broadQuerySpec("pagamentos em 31/02/2026"),/data válida/);
 assert.deepEqual(broadDay.dates,[{year:"2026",month:"11",day:"15"}]);
 assert.equal(broadDay.amountCents,15000);
 assert.equal(broadMatchScore(broadDay,"Pagamento efetuado · PIX","2026-11-15",15000),2);
