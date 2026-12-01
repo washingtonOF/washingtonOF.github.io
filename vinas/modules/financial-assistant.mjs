@@ -125,6 +125,12 @@ export function broadQuerySpec(question) {
   return {query:String(question || "").trim(),tokens,dates,amountCents};
 }
 
+export function fullNameMatches(query, name) {
+  const expected = normalize(String(query || "").trim().replace(/^@/,""));
+  const actual = normalize(String(name || "").trim());
+  return expected.length >= 3 && actual === expected;
+}
+
 function tokenFound(token, text) {
   if (text.includes(token)) return true;
   const singular = token.replace(/s$/,"");
@@ -334,6 +340,8 @@ function addPdfButton(answer,status,reportTitle) {
 
 async function performBroadSearch(question,answer,status,ctx,active) {
   const spec = broadQuerySpec(question);
+  const fullNameOnly = arguments.length > 5 && arguments[5] === true;
+  const nameQuery = normalize(String(question || "").trim().replace(/^@/,""));
   const {db,collection,getDocsFromServer,documentId,where} = ctx;
   const currentMonth = localDate.format(new Date()).slice(0,7);
   const [residentSnap,payerSnap,invoiceDocs,statementDocs] = await Promise.all([
@@ -353,8 +361,9 @@ async function performBroadSearch(question,answer,status,ctx,active) {
   }
   const residentsByPayer = new Map();
   const candidates = [];
-  const push = (source,summary,searchable,dateValue,valueCents,reference,matchLabel,extra="") => {
-    const score = broadMatchScore(spec,searchable,dateValue,valueCents);
+  const push = (source,summary,searchable,dateValue,valueCents,reference,matchLabel,extra="",exactName=false) => {
+    if (fullNameOnly && !exactName) return;
+    const score = fullNameOnly ? (exactName ? 3 : 0) : broadMatchScore(spec,searchable,dateValue,valueCents);
     if (!score) return;
     candidates.push({score,source,summary,date:dateValue||"",value:valueCents,reference:reference||"—",match:score===3?"Correspondência exata":score===2?"Correspondência completa dos termos":"Correspondência parcial",extra});
   };
@@ -368,12 +377,12 @@ async function performBroadSearch(question,answer,status,ctx,active) {
       list.push({unit:item.id,name});
       residentsByPayer.set(key,list);
     }
-    if (name) push("Cadastro",name+" · Apartamento "+item.id,[name,"apartamento "+item.id,"unidade "+item.id].join(" "), "",null,item.id,"");
+    if (name) push("Cadastro",name+" · Apartamento "+item.id,[name,"apartamento "+item.id,"unidade "+item.id].join(" "), "",null,item.id,"","",fullNameMatches(nameQuery,name));
   }
   for (const [key,payer] of payers) {
     const unitsForPayer = residentsByPayer.get(key)||[];
     const residentNames = unitsForPayer.map(item=>item.name).join(" ");
-    if (payer.name) push("Cadastro Cora",payer.name+" · Cadastro de pagador",[payer.name,residentNames].join(" "),"",null,key.slice(0,12),"");
+    if (payer.name) push("Cadastro Cora",payer.name+" · Cadastro de pagador",[payer.name,residentNames].join(" "),"",null,key.slice(0,12),"","",fullNameMatches(nameQuery,payer.name)||unitsForPayer.some(value=>fullNameMatches(nameQuery,value.name)));
   }
   for (const item of invoiceDocs) {
     const data = item.data();
@@ -389,7 +398,7 @@ async function performBroadSearch(question,answer,status,ctx,active) {
     const name = payer.name||residentNames;
     const summary = (name?name+" · ":"")+"Boleto "+statusLabel+(units.length===1?" · AP "+units[0]:"");
     const searchable = [name,residentNames,statusLabel,statusText,data.id,item.id,data.due_date,data.paid_at,dateValue,amount(value),String(value??"")].join(" ");
-    push("Boleto",summary,searchable,dateValue,value,data.id||item.id,"");
+    push("Boleto",summary,searchable,dateValue,value,data.id||item.id,"","",fullNameMatches(nameQuery,payer.name)||residentMatches.some(value=>fullNameMatches(nameQuery,value.name)));
   }
   for (const statement of statementDocs) {
     const data = statement.data();
@@ -401,14 +410,14 @@ async function performBroadSearch(question,answer,status,ctx,active) {
       const txType = String(row.transactionType||"").trim();
       const searchable = [description,counterparty,txType,direction,row.type==="credit"?"recebimento pagamento entrada":"pagamento saída débito",row.date,displayDay(row.date),amount(row.amountCents),String(row.entryId||""),...(Array.isArray(row.candidateUnits)?row.candidateUnits.map(unit=>"AP "+unit):[])].join(" ");
       const summary = [direction,txType,counterparty,description].filter(Boolean).join(" · ")||"Movimentação bancária";
-      push("Extrato Cora",summary,searchable,day(row.date),row.amountCents,row.entryId||statement.id,"",counterparty?"Nome informado pelo banco; vínculo pessoal não confirmado":"");
+      push("Extrato Cora",summary,searchable,day(row.date),row.amountCents,row.entryId||statement.id,"",counterparty?"Nome informado pelo banco; vínculo pessoal não confirmado":"",fullNameMatches(nameQuery,counterparty));
     }
   }
   if (!active()) return;
   candidates.sort((a,b)=>b.score-a.score||(b.date||"").localeCompare(a.date||""));
   const shown = candidates.slice(0,500);
-  add(answer,"h4","Resultados da pesquisa ampla");
-  add(answer,"p","Pesquisa: "+maskCpf(question),"fa-muted");
+  add(answer,"h4",fullNameOnly?"Resultados pelo nome completo":"Resultados da pesquisa ampla");
+  add(answer,"p",(fullNameOnly?"Nome completo: ":"Pesquisa: ")+maskCpf(question),"fa-muted");
   add(answer,"p",candidates.length+" correspondência(s) encontrada(s) em "+residentSnap.size+" cadastro(s), "+payerSnap.size+" pagador(es) Cora, "+invoiceDocs.length+" boleto(s) e "+statementDocs.filter(item=>/^\\d{4}-\\d{2}$/.test(item.id)).length+" mês(es) de extrato.");
   add(answer,"p","Correspondências parciais são resultados textuais; não comprovam, por si só, que uma movimentação pertence a determinado condômino.","fa-muted");
   if (!shown.length) add(answer,"p","Nenhum registro correspondente foi localizado nas fontes disponíveis.","fa-muted");
@@ -435,7 +444,7 @@ async function performBroadSearch(question,answer,status,ctx,active) {
   add(sources,"p","Cadastros: residents e cora_import_private. Boletos: cora_invoice_private. Extratos: finance_admin, apenas meses com statementSchema 2.");
   add(sources,"p","A pesquisa compara partes dos nomes, descrições, situação, tipo de transação, data, valor e referência. Documentos pessoais não são exibidos integralmente.");
   add(sources,"p","Boletos são relacionados ao nome do pagador pelo identificador interno da Cora; nomes de contraparte em extratos são correspondências textuais e não estabelecem vínculo cadastral.");
-  addPdfButton(answer,status,"Relatório de pesquisa ampla — "+maskCpf(question));
+  addPdfButton(answer,status,(fullNameOnly?"Relatório por nome completo — ":"Relatório de pesquisa ampla — ")+maskCpf(question));
 }
 
 
@@ -454,7 +463,7 @@ export function renderFinancialAssistant(container, ctx) {
   const modeBox = add(form,"label","","fa-search-mode");
   add(modeBox,"span","Modo de pesquisa");
   const mode = add(modeBox,"select","");
-  for (const [value,label] of [["exact","Pesquisa exata"],["broad","Pesquisa ampla"]]) {
+  for (const [value,label] of [["exact","Consulta direcionada · CPF / @ / AP"],["name","Nome completo"],["broad","Pesquisa ampla"]]) {
     const option = document.createElement("option");
     option.value = value;
     option.textContent = label;
@@ -555,12 +564,12 @@ export function renderFinancialAssistant(container, ctx) {
     const progress = add(answer,"p","Consultando o histórico…","fa-muted");
     field.value = "";
     turn.scrollIntoView({block:"start"});
-    if (mode.value === "broad") {
+    if (mode.value === "broad" || mode.value === "name") {
       submit.disabled = true;
-      status.textContent = "Pesquisando cadastros, boletos e extratos de todo o histórico importado…";
+      status.textContent = mode.value === "name" ? "Localizando o nome completo e os registros financeiros associados…" : "Pesquisando cadastros, boletos e extratos de todo o histórico importado…";
       try {
-        await performBroadSearch(question,answer,status,ctx,active);
-        status.textContent = "Pesquisa ampla concluída.";
+        await performBroadSearch(question,answer,status,ctx,active,mode.value === "name");
+        status.textContent = mode.value === "name" ? "Pesquisa por nome completo concluída." : "Pesquisa ampla concluída.";
       } catch {
         if (active()) {
           answer.replaceChildren();
