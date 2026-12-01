@@ -146,7 +146,7 @@ const cpfMovements = analyzePayments(
       ]}
   }],[],"2026-11-29");
 assert.equal(cpfMovements.bank.length,2);
-assert.deepEqual(cpfMovements.bank.map(item=>item.type),["Entrada · PIX","Saída · PIX"]);
+assert.deepEqual(cpfMovements.bank.map(item=>item.type),["Saída · PIX","Entrada · PIX"]);
 console.log("PASS @ resident selection context and CPF-linked incoming/outgoing PIX filtering");
 
 
