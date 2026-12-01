@@ -48,7 +48,10 @@ console.log('PASS App Check configuration markers');
 
 const {parseQuestion, analyzePayments} = await import("../modules/financial-assistant.mjs");
 
-const {broadQuerySpec,broadMatchScore} = await import("../modules/financial-assistant.mjs");
+const {broadQuerySpec,broadMatchScore,fullNameMatches} = await import("../modules/financial-assistant.mjs");
+assert.equal(fullNameMatches("Maria da Silva","Maria da Silva"),true);
+assert.equal(fullNameMatches("Maria Silva","MARIA SILVA"),true);
+assert.equal(fullNameMatches("Maria","Maria da Silva"),false,"full-name mode rejects partial names");
 const partialName = broadQuerySpec("mari");
 assert.equal(broadMatchScore(partialName,"Maria da Silva"),1,"partial name is not labeled exact");
 const exactName = broadQuerySpec("Maria Silva");
