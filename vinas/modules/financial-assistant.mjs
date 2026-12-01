@@ -134,14 +134,20 @@ export function analyzePayments(input, invoices, statements, linkedUnits, today,
     data.statementEntries.forEach((row, index) => {
       const date = day(row.date);
       if (!inRange(date) || row.type !== "credit") return;
+      const reference = row.entryId || statement.id + " · linha " + (index + 1);
+      if (input.cpf && input.payerKey && row.counterPartyKey === input.payerKey) {
+        bank.push({ref:reference,date,value:row.amountCents,
+          type:(row.type === "debit" ? "Saída" : "Entrada") + (row.transactionType ? " · " + row.transactionType : " no extrato")});
+        return;
+      }
+      if (input.cpf) return;
       const agreement = row.attributionKind === "shared_agreement";
       const units = [...new Set(Array.isArray(row.candidateUnits) ? row.candidateUnits : [])];
       if (!units.includes(input.unit)) return;
       const matched = !agreement && units.length === 1 && row.invoiceMatched === true &&
         (!row.matchStatus || row.matchStatus === "matched");
       (matched ? bank : review).push({
-        ref:row.entryId || statement.id + " · linha " + (index + 1),
-        date, value:row.amountCents,
+        ref:reference, date, value:row.amountCents,
         type:agreement ? "Acordo compartilhado (" + units.join(" e ") + ")"
           : matched ? "Crédito associado no extrato" : "Crédito com atribuição pendente",
       });
@@ -231,7 +237,7 @@ function renderRecords(parent, title, records) {
 }
 
 export function renderFinancialAssistant(container, ctx) {
-  const {active, units, db, doc, collection, getDocFromServer, where, documentId} = ctx;
+  const {active, units, db, doc, collection, getDocFromServer, getDocsFromServer, query, where, documentId, limit, orderBy} = ctx;
   container.classList.add("fa-chat");
   add(container,"h3","Assistente Financeiro","fa-heading");
   const conversation = add(container,"div","","fa-transcript");
@@ -247,8 +253,58 @@ export function renderFinancialAssistant(container, ctx) {
   field.required = true;
   field.maxLength = 300;
   field.setAttribute("aria-label","Mensagem ao Assistente Financeiro");
-  field.placeholder = "Faça sua pergunta sobre pagamentos";
+  field.placeholder = "Digite @ para localizar um condômino ou faça sua pergunta";
   field.autocomplete = "off";
+  const mentions = add(form,"div","","fa-mentions");
+  mentions.hidden = true;
+  let mentionRequest = 0;
+  let selectedMention = null;
+  field.oninput = async () => {
+    const match = field.value.match(/(?:^|\\s)@([^\\s@]*)$/);
+    const request = ++mentionRequest;
+    mentions.replaceChildren();
+    mentions.hidden = true;
+    if (!match || !active()) return;
+    const term = match[1].trim();
+    const start = term ? term : "";
+    try {
+      const filters = [where("name", ">=", start), where("name", "<=", start + "\\uf8ff"), orderBy("name"), limit(10)];
+      const snapshot = await getDocsFromServer(query(collection(db,"cora_import_private"), ...filters));
+      if (request !== mentionRequest || !active() || !field.isConnected) return;
+      const candidates = snapshot.docs.filter(item => {
+        const data = item.data();
+        const cpf = typeof data.document === "string" ? data.document.replace(/\\D/g,"") : "";
+        return validCpf(cpf) && typeof data.name === "string" && data.name.trim();
+      });
+      if (!candidates.length) {
+        add(mentions,"p",term ? "Nenhum condômino encontrado." : "Nenhum cadastro Cora disponível.","fa-muted");
+      }
+      for (const item of candidates) {
+        const data = item.data();
+        const button = add(mentions,"button","");
+        button.type = "button";
+        button.className = "fa-mention-option";
+        button.textContent = data.name.trim();
+        button.onclick = () => {
+          const cpf = data.document.replace(/\\D/g,"");
+          if (!validCpf(cpf) || !active()) return;
+          const token = field.value.match(/(?:^|\\s)@([^\\s@]*)$/);
+          if (token) field.value = field.value.slice(0, token.index) + (token[0].startsWith(" ") ? " " : "") + "@" + data.name.trim();
+          selectedMention = {cpf, name:data.name.trim(), payer:item.id};
+          previous = {cpf};
+          mentions.replaceChildren();
+          mentions.hidden = true;
+          field.focus();
+        };
+      }
+      mentions.hidden = false;
+    } catch {
+      if (request === mentionRequest && active()) {
+        add(mentions,"p","Não foi possível carregar os condôminos. Verifique seu acesso.","fa-muted");
+        mentions.hidden = false;
+      }
+    }
+  };
   const submit = add(form,"button","Enviar");
   submit.type = "submit";
   const status = add(container,"p","","fa-status");
@@ -286,10 +342,11 @@ export function renderFinancialAssistant(container, ctx) {
       const link = input.cpf ? null : (await getDocFromServer(doc(db,"unit_payer_links",input.unit))).data();
       if (!active()) return;
       const payer = input.cpf ? await cpfPayerKey(input.cpf) : link?.payer || link?.payerKey || link?.payerId;
+      input.payerKey = payer;
       const [invoiceDocs, links, statements] = await Promise.all([
         payer ? readPages(ctx,collection(db,"cora_invoice_private"),[where("payer","==",payer)],active) : [],
-        payer && !input.cpf ? ctx.getDocsFromServer(collection(db,"unit_payer_links")) : {docs:[]},
-        input.cpf ? [] : readPages(ctx,collection(db,"finance_admin"),[
+        payer && !input.cpf ? getDocsFromServer(collection(db,"unit_payer_links")) : {docs:[]},
+        readPages(ctx,collection(db,"finance_admin"),[
           where(documentId(),">=",input.from ? input.from.slice(0,7) : "0000-00"),
           where(documentId(),"<=",input.to ? input.to.slice(0,7) : "9999-99"),
         ],active),
@@ -349,7 +406,9 @@ export function renderFinancialAssistant(container, ctx) {
       };
       add(sources,"p","Boletos · atualização mais recente entre os registros do pagador: " + updated(invoices.map(item => item.updatedAt)));
       if (input.cpf) {
-        add(sources,"p","Consulta pelo CPF registrado nos boletos importados da Cora. Pagos são filtrados pela data de pagamento; os demais, pelo vencimento.");
+        add(sources,"p","Boletos · consulta pelo identificador do pagador vinculado ao CPF na Cora. Pagos são filtrados pela data de pagamento; os demais, pelo vencimento.");
+        add(sources,"p","Extratos Cora · entradas e saídas identificadas pelo CPF/CNPJ da contraparte quando esse documento é fornecido pelo banco. Movimentações sem documento identificável não são atribuídas apenas pelo nome.");
+        add(sources,"p","Extrato · atualização mais recente entre os meses consultados: " + updated(monthly.map(item => item.data.statementUpdatedAt)));
       } else {
         add(sources,"p","Extrato · atualização mais recente entre os meses consultados: " + updated(monthly.map(item => item.data.statementUpdatedAt)));
         if (coverage.length) {
