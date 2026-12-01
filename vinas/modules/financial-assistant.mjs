@@ -69,7 +69,7 @@ export function parseQuestion(question, units, previous, today = localDate.forma
     }
     return {...target, from, to};
   }
-  const periods = [...text.matchAll(new RegExp(`\\b(${monthPattern})(?:\\s+(?:de\\s+)?(\\d{4}))?\\b|\\b(\\d{4})-(\\d{2})\\b`, "g"))];
+  const periods = [...text.matchAll(new RegExp(`\\b(${monthPattern})(?:\s+(?:de\s+)?(\\d{4}))?\\b|\\b(\\d{4})-(\\d{2})\\b`, "g"))];
   if (periods.length === 1) {
     const [, name, namedYear, isoYear, isoMonth] = periods[0];
     const year = isoYear || namedYear || today.slice(0, 4);
@@ -260,7 +260,7 @@ export function renderFinancialAssistant(container, ctx) {
   let mentionRequest = 0;
   let selectedMention = null;
   field.oninput = async () => {
-    const match = field.value.match(/(?:^|\\s)@([^\\s@]*)$/);
+    const match = field.value.match(/(?:^|\s)@([^\s@]*)$/);
     const request = ++mentionRequest;
     mentions.replaceChildren();
     mentions.hidden = true;
@@ -268,12 +268,12 @@ export function renderFinancialAssistant(container, ctx) {
     const term = match[1].trim();
     const start = term ? term : "";
     try {
-      const filters = [where("name", ">=", start), where("name", "<=", start + "\\uf8ff"), orderBy("name"), limit(10)];
+      const filters = [where("name", ">=", start), where("name", "<=", start + "\uf8ff"), orderBy("name"), limit(10)];
       const snapshot = await getDocsFromServer(query(collection(db,"cora_import_private"), ...filters));
       if (request !== mentionRequest || !active() || !field.isConnected) return;
       const candidates = snapshot.docs.filter(item => {
         const data = item.data();
-        const cpf = typeof data.document === "string" ? data.document.replace(/\\D/g,"") : "";
+        const cpf = typeof data.document === "string" ? data.document.replace(/\D/g,"") : "";
         return validCpf(cpf) && typeof data.name === "string" && data.name.trim();
       });
       if (!candidates.length) {
@@ -286,9 +286,9 @@ export function renderFinancialAssistant(container, ctx) {
         button.className = "fa-mention-option";
         button.textContent = data.name.trim();
         button.onclick = () => {
-          const cpf = data.document.replace(/\\D/g,"");
+          const cpf = data.document.replace(/\D/g,"");
           if (!validCpf(cpf) || !active()) return;
-          const token = field.value.match(/(?:^|\\s)@([^\\s@]*)$/);
+          const token = field.value.match(/(?:^|\s)@([^\s@]*)$/);
           if (token) field.value = field.value.slice(0, token.index) + (token[0].startsWith(" ") ? " " : "") + "@" + data.name.trim();
           selectedMention = {cpf, name:data.name.trim(), payer:item.id};
           previous = {cpf};
