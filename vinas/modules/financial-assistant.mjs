@@ -467,6 +467,7 @@ export function renderFinancialAssistant(container, ctx) {
         const content = answer.cloneNode(true);
         const action = content.querySelector(".fa-pdf-button");
         if (action) action.remove();
+        content.querySelectorAll("details").forEach(item => { item.open = true; });
         report.document.body.append(heading,generated,content);
         report.document.close();
         report.focus();
