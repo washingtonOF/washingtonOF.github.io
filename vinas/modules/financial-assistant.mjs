@@ -87,6 +87,66 @@ export function parseQuestion(question, units, previous, today = localDate.forma
   return {...target, from:"", to:""};
 }
 
+
+
+const broadStopWords = new Set(["a","ao","aos","as","com","da","das","de","do","dos","e","em","no","na","nos","nas","o","os","para","por","que","um","uma","uns","umas","nesse","neste","nessa","nesta","dia","qual","quais","me","mostre","mostrar","quero","pesquisa","pesquisar","buscar","busca"]);
+export function broadQuerySpec(question) {
+  const original = normalize(String(question || ""));
+  const dates = [];
+  const datePattern = /\b(\d{4})-(\d{2})-(\d{2})\b|\b(\d{2})\/(\d{2})(?:\/(\d{4}))?\b/g;
+  let match;
+  while ((match = datePattern.exec(original))) {
+    const year = match[1] || match[6] || "";
+    const month = match[2] || match[5];
+    const dayOfMonth = match[3] || match[4];
+    if (+month < 1 || +month > 12 || +dayOfMonth < 1 || +dayOfMonth > 31) {
+      throw new Error("Informe uma data válida para a pesquisa ampla.");
+    }
+    dates.push({year,month,day:dayOfMonth});
+  }
+  const amountMatch = original.match(/(?:r\$\s*|valor(?:\s+de)?\s*)(\d{1,3}(?:\.\d{3})*(?:,\d{1,2})?|\d+(?:,\d{1,2})?)/);
+  let amountCents = null;
+  if (amountMatch) {
+    const numeric = Number(amountMatch[1].replace(/\./g,"").replace(",","."));
+    if (!Number.isFinite(numeric) || numeric < 0 || numeric > Number.MAX_SAFE_INTEGER / 100) {
+      throw new Error("Informe um valor válido para a pesquisa ampla.");
+    }
+    amountCents = Math.round(numeric * 100);
+  }
+  const withoutDates = original.replace(datePattern," ").replace(/(?:r\$\s*|valor(?:\s+de)?\s*)(\d{1,3}(?:\.\d{3})*(?:,\d{1,2})?|\d+(?:,\d{1,2})?)/g," ");
+  const tokens = [...new Set(withoutDates.split(/[^a-z0-9]+/).filter(token => token.length >= 2 && !broadStopWords.has(token)))];
+  if (!tokens.length && !dates.length && amountCents === null) {
+    throw new Error("Digite um nome, parte de uma descrição, data ou valor para pesquisar.");
+  }
+  return {query:String(question || "").trim(),tokens,dates,amountCents};
+}
+
+function tokenFound(token, text) {
+  if (text.includes(token)) return true;
+  const singular = token.replace(/(amentos|imentos|acoes|icoes|s)$/,"").replace(/oes$/,"ao");
+  if (singular !== token && singular.length >= 3 && text.includes(singular)) return true;
+  return false;
+}
+
+export function broadMatchScore(spec, searchable, dateValue = "", valueCents = null) {
+  const text = normalize(String(searchable || ""));
+  if (spec.dates?.length) {
+    const dateText = typeof dateValue === "string" ? dateValue : "";
+    const dateMatches = spec.dates.some(item => {
+      const suffix = "-" + item.month.padStart(2,"0") + "-" + item.day.padStart(2,"0");
+      return dateText.endsWith(suffix) && (!item.year || dateText.startsWith(item.year + "-"));
+    });
+    if (!dateMatches) return 0;
+  }
+  if (spec.amountCents !== null && spec.amountCents !== undefined && valueCents !== spec.amountCents) return 0;
+  const hits = (spec.tokens || []).filter(token => tokenFound(token,text)).length;
+  if (spec.tokens?.length && !hits) return 0;
+  if (!spec.tokens?.length) return 2;
+  const phrase = spec.tokens.join(" ");
+  if (phrase.length >= 3 && text.includes(phrase)) return 3;
+  return hits === spec.tokens.length ? 2 : 1;
+}
+
 async function readPages(ctx, ref, filters, active) {
   const {query, orderBy, documentId, startAfter, limit, getDocsFromServer} = ctx;
   const docs = [];
@@ -236,6 +296,142 @@ function renderRecords(parent, title, records) {
   }
 }
 
+
+function addPdfButton(answer,status,reportTitle) {
+  const pdfButton = add(answer,"button","Gerar PDF da consulta","fa-pdf-button");
+  pdfButton.type = "button";
+  pdfButton.addEventListener("click", () => {
+    const report = window.open("", "_blank");
+    if (!report) {
+      status.textContent = "Permita pop-ups para gerar o PDF desta consulta.";
+      return;
+    }
+    report.document.title = reportTitle;
+    const style = report.document.createElement("style");
+    style.textContent = "@page{size:A4;margin:16mm}body{font:14px Arial,sans-serif;color:#17324d;line-height:1.45}h1{font-size:20px;margin:0 0 6px}h2,h3,h4{break-after:avoid}table{width:100%;border-collapse:collapse;font-size:11px}th,td{padding:6px;border-bottom:1px solid #d8e1ea;text-align:left;vertical-align:top}.fa-kpis{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}.fa-kpi,.fa-chart,.fa-records,.fa-sources,.fa-broad-results{border:1px solid #d8e1ea;border-radius:7px;padding:8px;margin:8px 0}.fa-records details{display:block}.fa-records summary,.fa-sources summary{font-weight:bold}.fa-table-scroll{overflow:visible}.fa-records table{min-width:0}.fa-pie{display:none}.fa-pie-legend{list-style:none;padding:0}.fa-pdf-button,.fa-broad-export{display:none!important}";
+    report.document.head.append(style);
+    const heading = report.document.createElement("h1");
+    heading.textContent = reportTitle;
+    const generated = report.document.createElement("p");
+    generated.textContent = "Gerado em " + new Date().toLocaleString("pt-BR",{timeZone:"America/Fortaleza"}) + " · Portal Financeiro Vinnas Del Mar";
+    const content = answer.cloneNode(true);
+    const action = content.querySelector(".fa-pdf-button");
+    if (action) action.remove();
+    content.querySelectorAll("details").forEach(item => { item.open = true; });
+    report.document.body.append(heading,generated,content);
+    report.document.close();
+    report.focus();
+    report.print();
+  });
+}
+
+async function performBroadSearch(question,answer,status,ctx,active) {
+  const spec = broadQuerySpec(question);
+  const {db,collection,getDocsFromServer,documentId,where} = ctx;
+  const currentMonth = localDate.format(new Date()).slice(0,7);
+  const [residentSnap,payerSnap,invoiceDocs,statementDocs] = await Promise.all([
+    getDocsFromServer(collection(db,"residents")),
+    getDocsFromServer(collection(db,"cora_import_private")),
+    readPages(ctx,collection(db,"cora_invoice_private"),[],active),
+    readPages(ctx,collection(db,"finance_admin"),[
+      where(documentId(),">=","2019-01"),
+      where(documentId(),"<=",currentMonth),
+    ],active),
+  ]);
+  if (!active()) return;
+  const payers = new Map();
+  for (const item of payerSnap.docs) {
+    const data = item.data();
+    payers.set(item.id,{name:typeof data.name==="string"?data.name.trim():"",document:typeof data.document==="string"?data.document:""});
+  }
+  const residentsByPayer = new Map();
+  const candidates = [];
+  const push = (source,summary,searchable,dateValue,valueCents,reference,matchLabel,extra="") => {
+    const score = broadMatchScore(spec,searchable,dateValue,valueCents);
+    if (!score) return;
+    candidates.push({score,source,summary,date:dateValue||"",value:valueCents,reference:reference||"—",match:score===3?"Correspondência exata":score===2?"Correspondência completa dos termos":"Correspondência parcial",extra});
+  };
+  for (const item of residentSnap.docs) {
+    const data = item.data();
+    const name = typeof data.responsible==="string"&&data.responsible.trim()?data.responsible.trim():typeof data.owner==="string"?data.owner.trim():"";
+    const cpf = typeof data.cpf==="string"?data.cpf.replace(/\D/g,""):"";
+    if (name && validCpf(cpf)) {
+      const key = await cpfPayerKey(cpf);
+      const list = residentsByPayer.get(key)||[];
+      list.push({unit:item.id,name});
+      residentsByPayer.set(key,list);
+    }
+    if (name) push("Cadastro",name+" · Apartamento "+item.id,[name,"apartamento "+item.id,"unidade "+item.id].join(" "), "",null,item.id,"");
+  }
+  for (const [key,payer] of payers) {
+    const unitsForPayer = residentsByPayer.get(key)||[];
+    const residentNames = unitsForPayer.map(item=>item.name).join(" ");
+    if (payer.name) push("Cadastro Cora",payer.name+" · Cadastro de pagador",[payer.name,residentNames].join(" "),"",null,key.slice(0,12),"");
+  }
+  for (const item of invoiceDocs) {
+    const data = item.data();
+    const payer = payers.get(data.payer)||{};
+    const residentMatches = residentsByPayer.get(data.payer)||[];
+    const residentNames = residentMatches.map(value=>value.name).join(" ");
+    const units = [...new Set(residentMatches.map(value=>value.unit))];
+    const statusText = String(data.status||"").toUpperCase();
+    const paid = statusText==="PAID";
+    const dateValue = paid?day(data.paid_at):day(data.due_date);
+    const value = paid?data.total_paid:data.total_amount;
+    const statusLabel = paid?"Pago · pagamento efetuado":(["OPEN","PENDING"].includes(statusText)?"Em aberto · a vencer":(["LATE","OVERDUE"].includes(statusText)?"Vencido":(["CANCELLED","CANCELED"].includes(statusText)?"Cancelado":statusText||"Situação não informada"));
+    const name = payer.name||residentNames;
+    const summary = (name?name+" · ":"")+"Boleto "+statusLabel+(units.length===1?" · AP "+units[0]:"");
+    const searchable = [name,residentNames,statusLabel,statusText,data.id,item.id,data.due_date,data.paid_at,dateValue,amount(value),String(value??"")].join(" ");
+    push("Boleto",summary,searchable,dateValue,value,data.id||item.id,"");
+  }
+  for (const statement of statementDocs) {
+    const data = statement.data();
+    if (data.statementSchema!==2||!Array.isArray(data.statementEntries)) continue;
+    for (const row of data.statementEntries) {
+      const direction = row.type==="debit"?"Saída":"Entrada";
+      const description = String(row.description||"").trim();
+      const counterparty = String(row.counterPartyName||row.payerName||"").trim();
+      const txType = String(row.transactionType||"").trim();
+      const searchable = [description,counterparty,txType,direction,row.type==="credit"?"recebimento pagamento entrada":"pagamento saída débito",row.date,displayDay(row.date),amount(row.amountCents),String(row.entryId||""),...(Array.isArray(row.candidateUnits)?row.candidateUnits.map(unit=>"AP "+unit):[])].join(" ");
+      const summary = [direction,txType,counterparty,description].filter(Boolean).join(" · ")||"Movimentação bancária";
+      push("Extrato Cora",summary,searchable,day(row.date),row.amountCents,row.entryId||statement.id,"",counterparty?"Nome informado pelo banco; vínculo pessoal não confirmado":"");
+    }
+  }
+  if (!active()) return;
+  candidates.sort((a,b)=>b.score-a.score||(b.date||"").localeCompare(a.date||""));
+  const shown = candidates.slice(0,500);
+  add(answer,"h4","Resultados da pesquisa ampla");
+  add(answer,"p","Pesquisa: "+maskCpf(question),"fa-muted");
+  add(answer,"p",candidates.length+" correspondência(s) encontrada(s) em "+residentSnap.size+" cadastro(s), "+payerSnap.size+" pagador(es) Cora, "+invoiceDocs.length+" boleto(s) e "+statementDocs.filter(item=>/^\\d{4}-\\d{2}$/.test(item.id)).length+" mês(es) de extrato.");
+  add(answer,"p","Correspondências parciais são resultados textuais; não comprovam, por si só, que uma movimentação pertence a determinado condômino.","fa-muted");
+  if (!shown.length) add(answer,"p","Nenhum registro correspondente foi localizado nas fontes disponíveis.","fa-muted");
+  if (candidates.length>shown.length) add(answer,"p","Exibindo os 500 resultados mais relevantes. Refine os termos para reduzir a lista.","fa-muted");
+  if (shown.length) {
+    const section=add(answer,"section","","fa-broad-results");
+    const table=add(section,"table","");
+    const header=add(table.createTHead(),"tr","");
+    for(const label of ["Data","Fonte","Correspondência","Informação localizada","Valor","Referência"]) add(header,"th",label).scope="col";
+    const body=table.createTBody();
+    for(const item of shown){
+      const row=add(body,"tr","");
+      add(row,"td",displayDay(item.date));
+      add(row,"td",item.source);
+      add(row,"td",item.match);
+      const info=add(row,"td",item.summary);
+      if(item.extra) add(info,"small",item.extra);
+      add(row,"td",cents(item.value)?amount(item.value):"—");
+      add(row,"td",String(item.reference));
+    }
+  }
+  const sources=add(answer,"details","","fa-sources");
+  add(sources,"summary","Fontes consultadas e critérios");
+  add(sources,"p","Cadastros: residents e cora_import_private. Boletos: cora_invoice_private. Extratos: finance_admin, apenas meses com statementSchema 2.");
+  add(sources,"p","A pesquisa compara partes dos nomes, descrições, situação, tipo de transação, data, valor e referência. Documentos pessoais não são exibidos integralmente.");
+  add(sources,"p","Boletos são relacionados ao nome do pagador pelo identificador interno da Cora; nomes de contraparte em extratos são correspondências textuais e não estabelecem vínculo cadastral.");
+  addPdfButton(answer,status,"Relatório de pesquisa ampla — "+maskCpf(question));
+}
+
+
 export function renderFinancialAssistant(container, ctx) {
   const {active, units, db, doc, collection, getDocFromServer, getDocsFromServer, query, where, documentId, limit, orderBy} = ctx;
   container.classList.add("fa-chat");
@@ -248,6 +444,15 @@ export function renderFinancialAssistant(container, ctx) {
   add(welcome,"strong","Qual CPF ou apartamento você quer analisar?");
   add(welcome,"p","O assistente consulta todo o histórico importado quando você não indica um período.");
   const form = add(container,"form","","fa-composer");
+  const modeBox = add(form,"label","","fa-search-mode");
+  add(modeBox,"span","Modo de pesquisa");
+  const mode = add(modeBox,"select","");
+  for (const [value,label] of [["exact","Pesquisa exata"],["broad","Pesquisa ampla"]]) {
+    const option = document.createElement("option");
+    option.value = value;
+    option.textContent = label;
+    mode.append(option);
+  }
   const field = add(form,"textarea","");
   field.rows = 1;
   field.required = true;
@@ -343,6 +548,23 @@ export function renderFinancialAssistant(container, ctx) {
     const progress = add(answer,"p","Consultando o histórico…","fa-muted");
     field.value = "";
     turn.scrollIntoView({block:"start"});
+    if (mode.value === "broad") {
+      submit.disabled = true;
+      status.textContent = "Pesquisando cadastros, boletos e extratos de todo o histórico importado…";
+      try {
+        await performBroadSearch(question,answer,status,ctx,active);
+        status.textContent = "Pesquisa ampla concluída.";
+      } catch {
+        if (active()) {
+          answer.replaceChildren();
+          add(answer,"p","Não foi possível concluir a pesquisa ampla. Verifique seu acesso e tente novamente.");
+          status.textContent = "Pesquisa ampla interrompida.";
+        }
+      } finally {
+        if (active()) submit.disabled = false;
+      }
+      return;
+    }
     let input;
     try {
       input = parseQuestion(question, units, previous);
@@ -447,32 +669,7 @@ export function renderFinancialAssistant(container, ctx) {
         if (linked && !linkedAt) add(sources,"p","Vínculo sem data registrada. Os boletos ficam em revisão.");
       }
       if (unavailable) add(sources,"p",unavailable + " boleto(s) sem data válida para análise.");
-      const pdfButton = add(answer,"button","Gerar PDF da consulta","fa-pdf-button");
-      pdfButton.type = "button";
-      pdfButton.addEventListener("click", () => {
-        const report = window.open("", "_blank");
-        if (!report) {
-          status.textContent = "Permita pop-ups para gerar o PDF desta consulta.";
-          return;
-        }
-        const reportTitle = input.cpf ? "Relatório financeiro — CPF " + maskCpf(input.cpf) : "Relatório financeiro — Apartamento " + input.unit;
-        report.document.title = reportTitle;
-        const style = report.document.createElement("style");
-        style.textContent = "@page{size:A4;margin:16mm}body{font:14px Arial,sans-serif;color:#17324d;line-height:1.45}h1{font-size:20px;margin:0 0 6px}h2,h3,h4{break-after:avoid}table{width:100%;border-collapse:collapse;font-size:11px}th,td{padding:6px;border-bottom:1px solid #d8e1ea;text-align:left;vertical-align:top}.fa-kpis{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}.fa-kpi,.fa-chart,.fa-records,.fa-sources{border:1px solid #d8e1ea;border-radius:7px;padding:8px;margin:8px 0}.fa-records details{display:block}.fa-records summary,.fa-sources summary{font-weight:bold}.fa-table-scroll{overflow:visible}.fa-records table{min-width:0}.fa-pie{display:none}.fa-pie-legend{list-style:none;padding:0}.fa-pdf-button{display:none!important}";
-        report.document.head.append(style);
-        const heading = report.document.createElement("h1");
-        heading.textContent = reportTitle;
-        const generated = report.document.createElement("p");
-        generated.textContent = "Gerado em " + new Date().toLocaleString("pt-BR",{timeZone:"America/Fortaleza"}) + " · Portal Financeiro Vinnas Del Mar";
-        const content = answer.cloneNode(true);
-        const action = content.querySelector(".fa-pdf-button");
-        if (action) action.remove();
-        content.querySelectorAll("details").forEach(item => { item.open = true; });
-        report.document.body.append(heading,generated,content);
-        report.document.close();
-        report.focus();
-        report.print();
-      });
+      addPdfButton(answer,status,input.cpf ? "Relatório financeiro — CPF " + maskCpf(input.cpf) : "Relatório financeiro — Apartamento " + input.unit);
       status.textContent = "Consulta concluída.";
     } catch {
       if (active()) {
