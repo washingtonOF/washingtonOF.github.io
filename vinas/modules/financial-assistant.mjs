@@ -259,39 +259,52 @@ export function renderFinancialAssistant(container, ctx) {
   mentions.hidden = true;
   let mentionRequest = 0;
   let selectedMention = null;
+  let mentionRecords = null;
   field.oninput = async () => {
     const match = field.value.match(/(?:^|\s)@([^\s@]*)$/);
     const request = ++mentionRequest;
     mentions.replaceChildren();
     mentions.hidden = true;
     if (!match || !active()) return;
-    const term = match[1].trim();
-    const start = term ? term : "";
+    const term = normalize(match[1].trim());
     try {
-      const filters = [where("name", ">=", start), where("name", "<=", start + "\uf8ff"), orderBy("name"), limit(10)];
-      const snapshot = await getDocsFromServer(query(collection(db,"cora_import_private"), ...filters));
-      if (request !== mentionRequest || !active() || !field.isConnected) return;
-      const candidates = snapshot.docs.filter(item => {
-        const data = item.data();
-        const cpf = typeof data.document === "string" ? data.document.replace(/\D/g,"") : "";
-        return validCpf(cpf) && typeof data.name === "string" && data.name.trim();
-      });
-      if (!candidates.length) {
-        add(mentions,"p",term ? "Nenhum condômino encontrado." : "Nenhum cadastro Cora disponível.","fa-muted");
+      if (!mentionRecords) {
+        const [residentSnapshot, payerSnapshot] = await Promise.all([
+          getDocsFromServer(collection(db,"residents")),
+          getDocsFromServer(collection(db,"cora_import_private")),
+        ]);
+        if (request !== mentionRequest || !active() || !field.isConnected) return;
+        const records = new Map();
+        for (const item of residentSnapshot.docs) {
+          const data = item.data();
+          const cpf = typeof data.cpf === "string" ? data.cpf.replace(/\D/g,"") : "";
+          const name = typeof data.responsible === "string" && data.responsible.trim()
+            ? data.responsible.trim() : typeof data.owner === "string" ? data.owner.trim() : "";
+          if (validCpf(cpf) && name) records.set(cpf,{cpf,name,unit:item.id,payer:null});
+        }
+        for (const item of payerSnapshot.docs) {
+          const data = item.data();
+          const cpf = typeof data.document === "string" ? data.document.replace(/\D/g,"") : "";
+          if (!validCpf(cpf) || typeof data.name !== "string" || !data.name.trim()) continue;
+          const previousRecord = records.get(cpf);
+          records.set(cpf,{cpf,name:previousRecord?.name || data.name.trim(),unit:previousRecord?.unit || null,payer:item.id});
+        }
+        mentionRecords = [...records.values()].sort((a,b)=>a.name.localeCompare(b.name,"pt-BR"));
       }
-      for (const item of candidates) {
-        const data = item.data();
+      if (request !== mentionRequest || !active() || !field.isConnected) return;
+      const candidates = mentionRecords.filter(item => !term || normalize(item.name).includes(term)).slice(0,10);
+      if (!candidates.length) add(mentions,"p",term ? "Nenhum condômino encontrado." : "Nenhum cadastro localizado.","fa-muted");
+      for (const record of candidates) {
         const button = add(mentions,"button","");
         button.type = "button";
         button.className = "fa-mention-option";
-        button.textContent = data.name.trim();
+        button.textContent = record.name + (record.unit ? " · AP " + record.unit : " · Cadastro Cora");
         button.onclick = () => {
-          const cpf = data.document.replace(/\D/g,"");
-          if (!validCpf(cpf) || !active()) return;
+          if (!validCpf(record.cpf) || !active()) return;
           const token = field.value.match(/(?:^|\s)@([^\s@]*)$/);
-          if (token) field.value = field.value.slice(0, token.index) + (token[0].startsWith(" ") ? " " : "") + "@" + data.name.trim();
-          selectedMention = {cpf, name:data.name.trim(), payer:item.id};
-          previous = {cpf};
+          if (token) field.value = field.value.slice(0, token.index) + (token[0].startsWith(" ") ? " " : "") + "@" + record.name;
+          selectedMention = record;
+          previous = {cpf:record.cpf};
           mentions.replaceChildren();
           mentions.hidden = true;
           field.focus();
