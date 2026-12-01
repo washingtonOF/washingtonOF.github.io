@@ -266,6 +266,8 @@ export function renderFinancialAssistant(container, ctx) {
     mentions.replaceChildren();
     mentions.hidden = true;
     if (!match || !active()) return;
+    previous = null;
+    selectedMention = null;
     const term = normalize(match[1].trim());
     try {
       if (!mentionRecords) {
