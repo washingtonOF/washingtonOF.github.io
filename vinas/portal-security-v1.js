@@ -130,6 +130,22 @@ async function coraRegistry(container){
  search.oninput=draw;draw();
  }catch(e){if(panel.isConnected)status.textContent='Não foi possível consultar os cadastros. Verifique as regras do Firebase.';}
 }
+
+let saveFeedbackTimer=null;
+function showSaveFeedback(ok,message){
+ document.querySelector('.save-feedback-toast')?.remove();
+ clearTimeout(saveFeedbackTimer);
+ const toast=document.createElement('div');
+ toast.className='save-feedback-toast '+(ok?'is-success':'is-error');
+ toast.setAttribute('role',ok?'status':'alert');
+ toast.setAttribute('aria-live',ok?'polite':'assertive');
+ const text=document.createElement('span');text.textContent=(ok?'✅ ':'⚠️ ')+message;
+ const close=document.createElement('button');close.type='button';close.textContent='×';close.setAttribute('aria-label','Fechar aviso');
+ close.onclick=()=>{clearTimeout(saveFeedbackTimer);toast.remove();};
+ toast.append(text,close);document.body.append(toast);
+ requestAnimationFrame(()=>toast.classList.add('is-visible'));
+ saveFeedbackTimer=setTimeout(()=>toast.remove(),ok?4000:6000);
+}
 async function unitCoraLink(panel,unit,onSaved){
  const actor=auth.currentUser?.uid,epoch=generation;
  const status=document.createElement('p');status.textContent='Consultando vínculos…';panel.append(status);
@@ -144,7 +160,7 @@ async function unitCoraLink(panel,unit,onSaved){
  status.textContent='Selecione o pagador para AP '+unit+'. O vínculo não altera boletos anteriores nem acessos.';
  const save=document.createElement('button');save.className='action primary';save.textContent='Salvar vínculo';
  panel.append(select,save);
- save.onclick=async()=>{if(!panel.isConnected||epoch!==generation||actor!==auth.currentUser?.uid)return;if(!confirm('Confirmar alteração do vínculo cadastral do AP '+unit+'?'))return;save.disabled=true;try{await setDoc(ref,{payer:select.value,updatedBy:actor,updatedAt:serverTimestamp()});status.textContent='Vínculo cadastral salvo.';if(onSaved&&panel.isConnected)onSaved();}catch(e){status.textContent='Não foi possível salvar o vínculo.';}finally{save.disabled=false}};
+ save.onclick=async()=>{if(!panel.isConnected||epoch!==generation||actor!==auth.currentUser?.uid)return;if(!confirm('Confirmar alteração do vínculo cadastral do AP '+unit+'?'))return;save.disabled=true;try{await setDoc(ref,{payer:select.value,updatedBy:actor,updatedAt:serverTimestamp()});status.textContent='Vínculo cadastral salvo.';showSaveFeedback(true,'Vínculo salvo — AP '+unit);if(onSaved&&panel.isConnected)onSaved();}catch(e){status.textContent='Não foi possível salvar o vínculo.';showSaveFeedback(false,'Não foi possível salvar o vínculo do AP '+unit);}finally{save.disabled=false}};
  }catch(e){status.textContent='Vínculo indisponível. Verifique as regras do Firebase.';}
 }
 async function loadUnitAccess(panel,unit,actor,epoch){
@@ -191,7 +207,7 @@ async function residentPreview(container,unit,role='master'){
  const label=document.createElement('label');label.textContent='Tipo de ocupação';label.style.display='block';const select=document.createElement('select');select.disabled=false;for(const name of ['Não informado','Proprietário residente','Inquilino','Cedido','Desocupado']){const option=document.createElement('option');option.textContent=name;select.append(option)}select.value=data.occupation||'Não informado';inputs.occupation=select;label.append(select);form.append(label);
  const save=document.createElement('button');save.className='action primary';save.type='submit';save.textContent='Salvar alterações';save.disabled=!snapshot.exists()&&role==='resident';form.append(save);body.append(form);if(role==="master"&&unit!=="204"){const access=document.createElement("section");access.style.cssText="margin-top:24px;border-top:1px solid #dbe5ef;padding-top:16px";body.append(access);loadUnitAccess(access,unit,actor.uid,epoch);}
  notice.textContent=save.disabled?'Cadastro inicial deve ser criado pela administração.':imported?'Dados sugeridos pelo vínculo Cora. Confira, edite e salve para registrar localmente.':'Dados protegidos. Confira antes de salvar.';
- form.onsubmit=async e=>{e.preventDefault();if(epoch!==generation||auth.currentUser?.uid!==actor?.uid||!panel.isConnected)return;if(role==='resident'){const digits=inputs.phone.value.replace(/\D/g,'');if(digits.length!==10&&digits.length!==11){notice.textContent='Informe um telefone com DDD e 8 ou 9 dígitos.';inputs.phone.focus();return;}if(!inputs.contactEmail.value.trim()||!inputs.contactEmail.checkValidity()){notice.textContent='Informe um e-mail de contato válido.';inputs.contactEmail.focus();return;}}save.disabled=true;try{const payload={updatedBy:actor.uid,updatedAt:serverTimestamp()};for(const [key,input] of Object.entries(inputs)){if(!input.disabled)payload[key]=key==='count'?Number(input.value):key==='cpf'?input.value.replace(/[^0-9]/g,''):input.value.trim()}const latest=await getDocFromServer(ref);if(epoch!==generation||auth.currentUser?.uid!==actor?.uid)return;if(latest.exists())await updateDoc(ref,payload);else await setDoc(ref,payload);notice.textContent='Cadastro salvo com sucesso.';notice.setAttribute('role','status'); }catch(e){notice.textContent='Não foi possível salvar. Verifique as permissões e tente novamente.';}finally{save.disabled=false}};
+ form.onsubmit=async e=>{e.preventDefault();if(epoch!==generation||auth.currentUser?.uid!==actor?.uid||!panel.isConnected)return;if(role==='resident'){const digits=inputs.phone.value.replace(/\D/g,'');if(digits.length!==10&&digits.length!==11){notice.textContent='Informe um telefone com DDD e 8 ou 9 dígitos.';showSaveFeedback(false,'Informe um telefone com DDD e 8 ou 9 dígitos.');inputs.phone.focus();return;}if(!inputs.contactEmail.value.trim()||!inputs.contactEmail.checkValidity()){notice.textContent='Informe um e-mail de contato válido.';showSaveFeedback(false,'Informe um e-mail de contato válido.');inputs.contactEmail.focus();return;}}save.disabled=true;try{const payload={updatedBy:actor.uid,updatedAt:serverTimestamp()};for(const [key,input] of Object.entries(inputs)){if(!input.disabled)payload[key]=key==='count'?Number(input.value):key==='cpf'?input.value.replace(/[^0-9]/g,''):input.value.trim()}const latest=await getDocFromServer(ref);if(epoch!==generation||auth.currentUser?.uid!==actor?.uid)return;if(latest.exists())await updateDoc(ref,payload);else await setDoc(ref,payload);notice.textContent='Cadastro salvo com sucesso.';notice.setAttribute('role','status');showSaveFeedback(true,'Alterações salvas — AP '+unit); }catch(e){notice.textContent='Não foi possível salvar. Verifique as permissões e tente novamente.';showSaveFeedback(false,'Não foi possível salvar o AP '+unit+'. Verifique as permissões e tente novamente.');}finally{save.disabled=false}};
  }catch(e){notice.textContent='Cadastro indisponível. Regras de acesso ainda não publicadas ou acesso não autorizado.';}
 }
 let auditIdentity=null;let auditLast="";let auditLastAt=0;
