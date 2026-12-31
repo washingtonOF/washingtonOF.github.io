@@ -10,7 +10,7 @@ jobs:
   optimize:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: python -m pip install Pillow
       - run: |
           curl --fail --location --retry 3 'https://raw.githubusercontent.com/washingtonOF/isamig-finance/main/%C3%8Dcone%20do%20Condom%C3%ADnio%20Vinnas%20Del%20Mar%206100.png' -o /tmp/vinnas.png
