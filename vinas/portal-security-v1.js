@@ -23,7 +23,12 @@ const app=initializeApp({apiKey:"AIzaSyAr7nCnvp__1lDlYgo9SHW02k34Ba7SGg4",authDo
 import {getFirestore,doc,getDoc,setDoc,collection,onSnapshot,updateDoc,serverTimestamp,getDocFromServer,getDocsFromServer,query,where,writeBatch,orderBy,limit,addDoc,documentId,startAfter,runTransaction} from "https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js";
 // Initialize App Check before Auth/Firestore and request a token on landing so verified activity is generated before login. Failure never blocks access while enforcement is off.
 const appCheckSiteKey=document.querySelector('meta[name="isamig-app-check-site-key"]')?.content.trim();
-if(appCheckSiteKey){try{const appCheck=initializeAppCheck(app,{provider:new ReCaptchaEnterpriseProvider(appCheckSiteKey),isTokenAutoRefreshEnabled:true});getToken(appCheck,false).then(()=>console.info("App Check token ready")).catch(error=>console.warn("App Check token unavailable",error?.code||"unknown"));}catch{console.warn("App Check initialization unavailable");}}
+// App Check state is observable for support (never the token itself) and a
+// failure never blocks sign-in while enforcement is off: legitimate users
+// keep working, but the failure is no longer silent.
+window.__vinasAppCheckState="pending";
+if(!appCheckSiteKey){window.__vinasAppCheckState="missing-site-key";console.warn("App Check site key missing; continuing without App Check");}
+else{try{const appCheck=initializeAppCheck(app,{provider:new ReCaptchaEnterpriseProvider(appCheckSiteKey),isTokenAutoRefreshEnabled:true});const requestAppCheckToken=attempt=>getToken(appCheck,false).then(()=>{window.__vinasAppCheckState="ready";console.info("App Check token ready");}).catch(error=>{window.__vinasAppCheckState="unavailable:"+(error?.code||"unknown");console.warn("App Check token unavailable",error?.code||"unknown");if(attempt<1)setTimeout(()=>requestAppCheckToken(attempt+1),15000);});requestAppCheckToken(0);}catch{window.__vinasAppCheckState="init-failed";console.warn("App Check initialization unavailable");}}
 const db=getFirestore(app);
 const auth=getAuth(app);auth.languageCode="pt-BR";
 const authReady=setPersistence(auth,browserLocalPersistence).catch(error=>console.warn("Auth persistence unavailable",error?.code||"unknown"));
@@ -57,7 +62,7 @@ function renderIntelligence(container,issuer){
 }
 let noticeBadgeRefresh=null;
 const noticeDrafts=new Map();
-function loadCommunications(container,kind,value){const actor=auth.currentUser?.uid,epoch=generation;const marker=document.createElement("p");marker.textContent="Carregando documentos e comunicados…";container.replaceChildren(marker);const active=()=>actor&&actor===auth.currentUser?.uid&&epoch===generation&&marker.isConnected&&container.contains(marker);import("./modules/communications.mjs?v=5").then(m=>{if(!active())return;const api=m.createCommunications({auth,db,units,getDocFromServer,getDocsFromServer,doc,collection,setDoc,serverTimestamp,writeBatch,audit,noticeDrafts,generation:()=>generation,refreshBadge:()=>noticeBadgeRefresh?.(),loadAccountability});api[kind](container,value);}).catch(()=>{if(active())marker.textContent="Não foi possível carregar os comunicados. Abra a opção novamente.";});}
+function loadCommunications(container,kind,value){const actor=auth.currentUser?.uid,epoch=generation;const marker=document.createElement("p");marker.textContent="Carregando documentos e comunicados…";container.replaceChildren(marker);const active=()=>actor&&actor===auth.currentUser?.uid&&epoch===generation&&marker.isConnected&&container.contains(marker);import("./modules/communications.mjs?v=6").then(m=>{if(!active())return;const api=m.createCommunications({auth,db,units,getDocFromServer,getDocsFromServer,doc,collection,setDoc,serverTimestamp,writeBatch,audit,noticeDrafts,generation:()=>generation,refreshBadge:()=>noticeBadgeRefresh?.(),loadAccountability});api[kind](container,value);}).catch(()=>{if(active())marker.textContent="Não foi possível carregar os comunicados. Abra a opção novamente.";});}
 function renderNotices(container,unit){loadCommunications(container,"renderNotices",unit);}
 function renderDocuments(container,issuer){loadCommunications(container,"renderDocuments",issuer);}
 function loadAccountability(container,canPublish,title){
@@ -66,7 +71,7 @@ function loadAccountability(container,canPublish,title){
  container.append(view);
  view.textContent="Carregando prestação de contas…";
  const active=()=>actor&&actor===auth.currentUser?.uid&&epoch===generation&&view.isConnected;
- import("./modules/accountability.mjs?v=4").then(module=>{
+ import("./modules/accountability.mjs?v=5").then(module=>{
   if(!active())return;
   view.replaceChildren();
   module.renderAccountability(view,{auth,db,collection,doc,getDocFromServer,getDocsFromServer,

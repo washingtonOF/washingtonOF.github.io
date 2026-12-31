@@ -27,7 +27,11 @@ export function assertSafePdfBytes(bytes) {
   // form submission) so a published PDF cannot act on a resident's device.
   // Compressed object streams can hide these names, so this is a barrier,
   // not a guarantee; the download path applies the same check.
-  if (activePdfPattern.test(new TextDecoder("latin1").decode(bytes))) {
+  // PDF names may hex-escape letters (/J#61vaScript); normalize before
+  // matching so an encoded active name cannot slip past the pattern.
+  const decoded = new TextDecoder("latin1").decode(bytes)
+    .replace(/#([0-9A-Fa-f]{2})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+  if (activePdfPattern.test(decoded)) {
     throw new Error("PDF com conteúdo ativo (script, ação automática ou arquivo embutido) não é aceito. Gere uma cópia simples do PDF e tente de novo.");
   }
 }
