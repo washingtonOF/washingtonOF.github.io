@@ -37,7 +37,7 @@ jobs:
           node --input-type=module --check < build-vinnas/vinas/portal-security-v1.js
           for file in build-vinnas/vinas/modules/*.mjs; do node --check "$file" || exit 1; done
           test -z "$(find build-vinnas -name '*.map' -print -quit)"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: vinnas-minified-candidate
           path: build-vinnas/
