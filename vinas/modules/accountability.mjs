@@ -19,7 +19,9 @@ function button(parent, text, type = "button") {
 export async function encodeAccountabilityPdf(file) {
   if (file.size > maxPdfBytes) throw new Error("O PDF deve ter até 675 KB.");
   const bytes = new Uint8Array(await file.arrayBuffer());
-  if (new TextDecoder().decode(bytes.slice(0, 5)) !== "%PDF-") {
+  const head = new TextDecoder().decode(bytes.slice(0, 8));
+  const tail = new TextDecoder().decode(bytes.slice(-1024));
+  if (!/^%PDF-\d\.\d/.test(head) || !tail.includes("%%EOF")) {
     throw new Error("Selecione um arquivo PDF válido.");
   }
   let binary = "";
