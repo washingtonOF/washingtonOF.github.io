@@ -236,9 +236,9 @@ const assistant = fs.readFileSync("vinas/modules/financial-assistant.mjs","utf8"
 assert.ok(assistant.includes("report.opener = null;"),"PDF report window drops opener");
 assert.ok(html.includes("worker-src 'self'")&&html.includes("manifest-src 'self'")&&
   html.includes("media-src 'none'")&&html.includes("upgrade-insecure-requests"),"CSP hardening directives");
-assert.ok(html.includes("portal-security-v1.js?v=20261231-google-csp-fix"),"portal cache version");
+assert.ok(html.includes("portal-security-v1.js?v=20261231-pix404-boletos-v7"),"portal cache version");
 for(const marker of ["./modules/communications.mjs?v=5","./modules/accountability.mjs?v=4",
-  "./modules/financial-assistant.mjs?v=10","./modules/balance-history.mjs?v=3","./modules/export-tools.mjs?v=2"])
+  "./modules/financial-assistant.mjs?v=10","./modules/balance-history.mjs?v=3","./modules/export-tools.mjs?v=2","./modules/invoices.mjs?v=7"])
   assert.ok(js.includes(marker),marker);
 console.log("PASS report opener, CSP directives and cache versions");
 
@@ -277,7 +277,7 @@ assert.equal(validStatement({...statement,totalsCents:{credit:12001,debit:5000}}
 console.log("PASS resident statement matches its period and daily totals");
 assert.ok(js.includes('terms_acceptances')&&js.includes('terms_acceptance_events'));
 assert.ok(js.indexOf('ensureTermsAcceptance(user,current)')<js.indexOf('washington.s.souza@gmail.com"&&token.signInProvider'), 'terms gate before master branch');
-assert.ok(html.includes('20261231-google-csp-fix'));
+assert.ok(html.includes('20261231-pix404-boletos-v7'));
 assert.ok(js.includes('SESSION_IDLE_MS=15*60000'),'idle limit is 15 minutes');
 assert.ok(js.includes('sessionIsMaster||auditIdentity?.role==="master"?Infinity:SESSION_IDLE_MS'),'master exempt from idle expiry');
 assert.ok(js.includes('Sua sessão vai expirar')&&js.includes('Continuar conectado'),'idle warning before logout');
@@ -289,3 +289,39 @@ assert.ok(js.includes('withTimeout(user.getIdTokenResult(),10000'),'auth token r
 assert.ok(js.includes('terms-read-timeout')&&js.includes('terms-backfill-timeout'),'terms reads cannot hang opening');
 assert.ok(js.includes('Master aberto. Contadores de usuários indisponíveis'),'users snapshot denial does not hide master');
 console.log('PASS Google login opening resilience markers');
+
+// Pix 404: settlements de todos os meses do intervalo exibido (ano/rolling/dia),
+// aplicados por invoiceId+valor+mês de vencimento, não só no mês selecionado.
+const {directPix404Months,applyDirectPix404Settlements}=await import("../modules/invoices.mjs");
+assert.deepEqual(directPix404Months("2026-12-01","2027-01-01"),["2026-12"]);
+assert.deepEqual(directPix404Months("2026-01-01","2027-01-01"),
+ ["2026-01","2026-02","2026-03","2026-04","2026-05","2026-06","2026-07","2026-08","2026-09","2026-10","2026-11","2026-12"]);
+assert.deepEqual(directPix404Months("2026-01-01","2027-01-01").filter(m=>m>="2026-06").length,7);
+assert.deepEqual(directPix404Months("2025-12-01","2026-12-01"),
+ ["2025-12","2026-01","2026-02","2026-03","2026-04","2026-05","2026-06","2026-07","2026-08","2026-09","2026-10","2026-11"]);
+assert.deepEqual(directPix404Months("2026-06-10","2026-06-11"),["2026-06"]);
+assert.deepEqual(directPix404Months("2026-06-30","2026-07-01"),["2026-06"]);
+assert.deepEqual(directPix404Months("bad","2026-07-01"),[]);
+assert.deepEqual(directPix404Months("2026-07-01","2026-07-01"),[]);
+const pixRows=()=>[
+ {id:"inv-jun",total_amount:25000,due_date:"2026-06-01",category:"overdue"},
+ {id:"inv-dez",total_amount:25000,due_date:"2026-12-01",category:"overdue"},
+ {id:"inv-outra",total_amount:25000,due_date:"2026-12-01",category:"pending"},
+ {id:"inv-cancelada",total_amount:25000,due_date:"2026-07-01",category:"cancelled"},
+];
+const settlement=(period,invoiceId,extra={})=>({schema:1,status:"paid",unit:"404",period,invoiceId,amountCents:25000,paidDate:period+"-05",...extra});
+const rowsYear=pixRows();
+assert.equal(applyDirectPix404Settlements(rowsYear,[
+ settlement("2026-06","inv-jun"),settlement("2026-12","inv-dez"),
+ settlement("2026-07","inv-cancelada"),settlement("2026-11","inv-outra"),
+ settlement("2026-12","inv-outra",{amountCents:1}),
+ settlement("2026-12","inv-outra",{status:"open"}),
+ settlement("2026-12","inv-outra",{unit:"204"}),
+]),2);
+assert.equal(rowsYear[0].category,"paid");assert.equal(rowsYear[0].directPixPaidCents,25000);
+assert.equal(rowsYear[0].directPixPaidDate,"2026-06-05");
+assert.equal(rowsYear[1].category,"paid");assert.equal(rowsYear[1].directPixPaidDate,"2026-12-05");
+assert.equal(rowsYear[2].category,"pending","mês/valor/status/unidade divergentes não baixam");
+assert.equal(rowsYear[3].category,"cancelled","cancelado não vira pago");
+assert.equal(applyDirectPix404Settlements(rowsYear,[settlement("2026-06","inv-jun")]),1,"idempotente no mesmo boleto");
+console.log("PASS pix404 settlements applied across displayed range months");
