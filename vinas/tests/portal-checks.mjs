@@ -44,6 +44,9 @@ assert.notEqual(second.salt,encrypted.salt);
 console.log('PASS backup encryption roundtrip, tamper rejection and randomized parameters');
 assert.ok(html.includes('isamig-app-check-site-key'));
 assert.ok(html.includes('https://content-firebaseappcheck.googleapis.com'),'CSP must allow App Check token exchange');
+assert.ok(html.includes('frame-src https://www.google.com https://apis.google.com https://vinnas-del-mar-finance.firebaseapp.com'),'CSP must allow Firebase Auth iframe');
+assert.ok(js.includes('setPersistence(auth,browserLocalPersistence)'),'Auth persistence must be local');
+assert.ok(js.includes('await authReady;const result=await signInWithPopup'),'Google popup waits persistence');
 assert.ok(js.includes('ReCaptchaEnterpriseProvider'));
 assert.ok(js.indexOf('initializeAppCheck(app') < js.indexOf('const db=getFirestore(app)'),'App Check before Firestore');
 assert.ok(js.indexOf('initializeAppCheck(app') < js.indexOf('const auth=getAuth(app)'),'App Check before Auth');
@@ -233,7 +236,7 @@ const assistant = fs.readFileSync("vinas/modules/financial-assistant.mjs","utf8"
 assert.ok(assistant.includes("report.opener = null;"),"PDF report window drops opener");
 assert.ok(html.includes("worker-src 'self'")&&html.includes("manifest-src 'self'")&&
   html.includes("media-src 'none'")&&html.includes("upgrade-insecure-requests"),"CSP hardening directives");
-assert.ok(html.includes("portal-security-v1.js?v=20261231-login-google-fix"),"portal cache version");
+assert.ok(html.includes("portal-security-v1.js?v=20261231-google-csp-fix"),"portal cache version");
 for(const marker of ["./modules/communications.mjs?v=5","./modules/accountability.mjs?v=4",
   "./modules/financial-assistant.mjs?v=10","./modules/balance-history.mjs?v=3","./modules/export-tools.mjs?v=2"])
   assert.ok(js.includes(marker),marker);
@@ -274,7 +277,7 @@ assert.equal(validStatement({...statement,totalsCents:{credit:12001,debit:5000}}
 console.log("PASS resident statement matches its period and daily totals");
 assert.ok(js.includes('terms_acceptances')&&js.includes('terms_acceptance_events'));
 assert.ok(js.indexOf('ensureTermsAcceptance(user,current)')<js.indexOf('washington.s.souza@gmail.com"&&token.signInProvider'), 'terms gate before master branch');
-assert.ok(html.includes('20261231-login-google-fix'));
+assert.ok(html.includes('20261231-google-csp-fix'));
 assert.ok(js.includes('SESSION_IDLE_MS=15*60000'),'idle limit is 15 minutes');
 assert.ok(js.includes('sessionIsMaster||auditIdentity?.role==="master"?Infinity:SESSION_IDLE_MS'),'master exempt from idle expiry');
 assert.ok(js.includes('Sua sessão vai expirar')&&js.includes('Continuar conectado'),'idle warning before logout');
