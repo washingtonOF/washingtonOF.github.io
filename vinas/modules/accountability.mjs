@@ -16,14 +16,26 @@ function button(parent, text, type = "button") {
   return node;
 }
 
-export async function encodeAccountabilityPdf(file) {
-  if (file.size > maxPdfBytes) throw new Error("O PDF deve ter até 675 KB.");
-  const bytes = new Uint8Array(await file.arrayBuffer());
+const activePdfPattern = /\/(?:JavaScript|JS|OpenAction|AA|Launch|EmbeddedFiles?|RichMedia|XFA|SubmitForm|ImportData|GoToR|GoToE)(?=[\s<>()\[\]{}/%])/;
+export function assertSafePdfBytes(bytes) {
   const head = new TextDecoder().decode(bytes.slice(0, 8));
   const tail = new TextDecoder().decode(bytes.slice(-1024));
   if (!/^%PDF-\d\.\d/.test(head) || !tail.includes("%%EOF")) {
     throw new Error("Selecione um arquivo PDF válido.");
   }
+  // Reject active content (scripts, auto-open actions, embedded files,
+  // form submission) so a published PDF cannot act on a resident's device.
+  // Compressed object streams can hide these names, so this is a barrier,
+  // not a guarantee; the download path applies the same check.
+  if (activePdfPattern.test(new TextDecoder("latin1").decode(bytes))) {
+    throw new Error("PDF com conteúdo ativo (script, ação automática ou arquivo embutido) não é aceito. Gere uma cópia simples do PDF e tente de novo.");
+  }
+}
+
+export async function encodeAccountabilityPdf(file) {
+  if (file.size > maxPdfBytes) throw new Error("O PDF deve ter até 675 KB.");
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  assertSafePdfBytes(bytes);
   let binary = "";
   for (let offset = 0; offset < bytes.length; offset += 8192) {
     binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
@@ -33,7 +45,7 @@ export async function encodeAccountabilityPdf(file) {
 
 function downloadPdf(encoded, title) {
   const bytes = Uint8Array.from(atob(encoded), part => part.charCodeAt(0));
-  if (new TextDecoder().decode(bytes.slice(0, 5)) !== "%PDF-") throw new Error("PDF inválido");
+  assertSafePdfBytes(bytes);
   const url = URL.createObjectURL(new Blob([bytes], {type:"application/pdf"}));
   const link = document.createElement("a");
   link.href = url;

@@ -319,6 +319,7 @@ function addPdfButton(answer,status,reportTitle) {
       status.textContent = "Permita pop-ups para gerar o PDF desta consulta.";
       return;
     }
+    report.opener = null;
     report.document.title = reportTitle;
     const style = report.document.createElement("style");
     style.textContent = "@page{size:A4;margin:16mm}body{font:14px Arial,sans-serif;color:#17324d;line-height:1.45}h1{font-size:20px;margin:0 0 6px}h2,h3,h4{break-after:avoid}table{width:100%;border-collapse:collapse;font-size:11px}th,td{padding:6px;border-bottom:1px solid #d8e1ea;text-align:left;vertical-align:top}.fa-kpis{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}.fa-kpi,.fa-chart,.fa-records,.fa-sources,.fa-broad-results{border:1px solid #d8e1ea;border-radius:7px;padding:8px;margin:8px 0}.fa-records details{display:block}.fa-records summary,.fa-sources summary{font-weight:bold}.fa-table-scroll{overflow:visible}.fa-records table{min-width:0}.fa-pie{display:none}.fa-pie-legend{list-style:none;padding:0}.fa-pdf-button,.fa-broad-export{display:none!important}";

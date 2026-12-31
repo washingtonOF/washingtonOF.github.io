@@ -212,6 +212,57 @@ await assert.rejects(encodeAccountabilityPdf(new Blob(["%PDF-1.4\n<script>"])),/
 await assert.rejects(encodeAccountabilityPdf(new Blob(["not a PDF"])),/PDF válido/);
 await assert.rejects(encodeAccountabilityPdf({size:675001}),/675 KB/);
 console.log("PASS accountability PDF limit and signature");
+for(const active of ["/JavaScript","/JS ","/OpenAction","/AA ","/Launch","/EmbeddedFiles","/RichMedia","/XFA","/SubmitForm","/ImportData","/GoToR"]){
+  await assert.rejects(
+    encodeAccountabilityPdf(new Blob(["%PDF-1.7\n1 0 obj <<"+active+" >> endobj\n%%EOF\n"])),
+    /conteúdo ativo/, active);
+}
+assert.equal(await encodeAccountabilityPdf(new Blob(["%PDF-1.7\n/URI (https://example.org)\n%%EOF\n"])),
+  btoa("%PDF-1.7\n/URI (https://example.org)\n%%EOF\n"),"plain link annotation stays allowed");
+console.log("PASS accountability PDF active-content rejection");
+
+const communications = fs.readFileSync("vinas/modules/communications.mjs","utf8");
+assert.ok(communications.includes('import("./document-editor.mjs?v=2")'),
+  "editor import resolves inside modules/, not modules/modules/");
+assert.ok(!communications.includes("./modules/document-editor.mjs"));
+assert.equal((communications.match(/JavaScript\|JS\|OpenAction/g)||[]).length,2,
+  "regimento upload and download both reject active PDF content");
+console.log("PASS communications editor path and regimento PDF checks");
+
+const assistant = fs.readFileSync("vinas/modules/financial-assistant.mjs","utf8");
+assert.ok(assistant.includes("report.opener = null;"),"PDF report window drops opener");
+assert.ok(html.includes("worker-src 'self'")&&html.includes("manifest-src 'self'")&&
+  html.includes("media-src 'none'")&&html.includes("upgrade-insecure-requests"),"CSP hardening directives");
+assert.ok(html.includes("portal-security-v1.js?v=20261231-frontend-xss-upload"),"portal cache version");
+for(const marker of ["./modules/communications.mjs?v=5","./modules/accountability.mjs?v=4",
+  "./modules/financial-assistant.mjs?v=10","./modules/balance-history.mjs?v=3","./modules/export-tools.mjs?v=2"])
+  assert.ok(js.includes(marker),marker);
+console.log("PASS report opener, CSP directives and cache versions");
+
+const termsStart = js.indexOf("function termsCacheKey(");
+const termsEnd = js.indexOf("function termsRecordAccepted(", termsStart);
+assert.ok(termsStart>=0&&termsEnd>termsStart);
+const store = new Map();
+const localStorageStub = {
+  getItem:k=>store.has(k)?store.get(k):null,
+  setItem:(k,v)=>store.set(k,String(v)),
+  removeItem:k=>store.delete(k),
+};
+const terms = vm.runInNewContext(
+  "const TERMS_VERSION='1.0-2026-12-31';"+
+  js.slice(termsStart,termsEnd)+
+  ";({termsCacheKey,rememberTermsAccepted,termsAcceptedOnDevice,termsLegacyCacheKey})",
+  {localStorage:localStorageStub}, {filename:"terms-cache.js"});
+
+const demoUser = {email:"Pessoa@Example.org",uid:"demo-uid"};
+assert.ok(!terms.termsCacheKey(demoUser).includes("example.org"),"cache key hides the e-mail");
+assert.equal(terms.termsAcceptedOnDevice(demoUser),false);
+store.set(terms.termsLegacyCacheKey(demoUser),"1.0-2026-12-31");
+assert.equal(terms.termsAcceptedOnDevice(demoUser),true,"legacy acceptance migrates without re-asking");
+assert.equal(store.has(terms.termsLegacyCacheKey(demoUser)),false,"plaintext e-mail key removed");
+assert.equal(store.get(terms.termsCacheKey(demoUser)),"1.0-2026-12-31");
+console.log("PASS terms cache hashes e-mail and migrates legacy key");
+
 
 const {validStatement} = await import("../modules/resident-statement.mjs");
 const statement = {schema:1,from:"2026-11-01",to:"2026-11-28",days:[
@@ -223,7 +274,7 @@ assert.equal(validStatement({...statement,totalsCents:{credit:12001,debit:5000}}
 console.log("PASS resident statement matches its period and daily totals");
 assert.ok(js.includes('terms_acceptances')&&js.includes('terms_acceptance_events'));
 assert.ok(js.indexOf('ensureTermsAcceptance(user,current)')<js.indexOf('washington.s.souza@gmail.com"&&token.signInProvider'), 'terms gate before master branch');
-assert.ok(html.includes('20261231-sessao-15min-termos'));
+assert.ok(html.includes('20261231-frontend-xss-upload'));
 assert.ok(js.includes('SESSION_IDLE_MS=15*60000'),'idle limit is 15 minutes');
 assert.ok(js.includes('sessionIsMaster||auditIdentity?.role==="master"?Infinity:SESSION_IDLE_MS'),'master exempt from idle expiry');
 assert.ok(js.includes('Sua sessão vai expirar')&&js.includes('Continuar conectado'),'idle warning before logout');
