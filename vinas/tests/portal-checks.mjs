@@ -202,8 +202,9 @@ assert.equal(await reserve(), true);
 console.log("PASS resident statement month boundaries and rolling quota");
 
 const {encodeAccountabilityPdf} = await import("../modules/accountability.mjs");
-const sample = new Blob(["%PDF-1.4\n"]);
-assert.equal(await encodeAccountabilityPdf(sample),"JVBERi0xLjQK");
+const sample = new Blob(["%PDF-1.4\n%%EOF\n"]);
+assert.equal(await encodeAccountabilityPdf(sample),btoa("%PDF-1.4\n%%EOF\n"));
+await assert.rejects(encodeAccountabilityPdf(new Blob(["%PDF-1.4\n<script>"])),/PDF válido/);
 await assert.rejects(encodeAccountabilityPdf(new Blob(["not a PDF"])),/PDF válido/);
 await assert.rejects(encodeAccountabilityPdf({size:675001}),/675 KB/);
 console.log("PASS accountability PDF limit and signature");
