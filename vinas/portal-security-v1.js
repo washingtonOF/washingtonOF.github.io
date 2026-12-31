@@ -1,5 +1,6 @@
 
 import {initializeApp} from "https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js";
+import {initializeAppCheck,ReCaptchaEnterpriseProvider,getToken} from "https://www.gstatic.com/firebasejs/11.10.0/firebase-app-check.js";
 import {getAuth,GoogleAuthProvider,signInWithPopup,signInWithEmailAndPassword,createUserWithEmailAndPassword,sendEmailVerification,sendPasswordResetEmail,onAuthStateChanged,signOut,verifyBeforeUpdateEmail,reauthenticateWithCredential,EmailAuthProvider} from "https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js";
 // Fail before initializing Firebase if the portal is embedded or served in an insecure context.
 if (window.self !== window.top || !window.isSecureContext) {
@@ -20,9 +21,9 @@ if (window.self !== window.top || !window.isSecureContext) {
 
 const app=initializeApp({apiKey:"AIzaSyAr7nCnvp__1lDlYgo9SHW02k34Ba7SGg4",authDomain:"vinnas-del-mar-finance.firebaseapp.com",projectId:"vinnas-del-mar-finance",storageBucket:"vinnas-del-mar-finance.firebasestorage.app",messagingSenderId:"445302387339",appId:"1:445302387339:web:0ad6fb7ea0757e5c025a8e"});
 import {getFirestore,doc,getDoc,setDoc,collection,onSnapshot,updateDoc,serverTimestamp,getDocFromServer,getDocsFromServer,query,where,writeBatch,orderBy,limit,addDoc,documentId,startAfter,runTransaction} from "https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js";
-// App Check is opt-in until the registered public reCAPTCHA Enterprise site key is configured.
+// Initialize App Check before Auth/Firestore and request a token on landing so verified activity is generated before login. Failure never blocks access while enforcement is off.
 const appCheckSiteKey=document.querySelector('meta[name="isamig-app-check-site-key"]')?.content.trim();
-if(appCheckSiteKey){try{const {initializeAppCheck,ReCaptchaEnterpriseProvider}=await import("https://www.gstatic.com/firebasejs/11.10.0/firebase-app-check.js");initializeAppCheck(app,{provider:new ReCaptchaEnterpriseProvider(appCheckSiteKey),isTokenAutoRefreshEnabled:true});}catch{console.warn("App Check initialization unavailable");}}
+if(appCheckSiteKey){try{const appCheck=initializeAppCheck(app,{provider:new ReCaptchaEnterpriseProvider(appCheckSiteKey),isTokenAutoRefreshEnabled:true});getToken(appCheck,false).then(()=>console.info("App Check token ready")).catch(error=>console.warn("App Check token unavailable",error?.code||"unknown"));}catch{console.warn("App Check initialization unavailable");}}
 const db=getFirestore(app);
 const auth=getAuth(app);auth.languageCode="pt-BR";
 const el=id=>document.getElementById(id),status=(t,error=false)=>{const node=el("status");const invalid=t==="E-mail ou senha inválidos.";const alert=error||invalid;node.setAttribute("role",alert?"alert":"status");node.style.background=alert?"#fef2f2":"";node.style.color=alert?"#991b1b":"";node.style.border=alert?"2px solid #dc2626":"";node.style.fontSize=alert?"16px":"";node.style.fontWeight=alert?"700":"";node.style.padding=alert?"16px":"";node.textContent=invalid?"⚠ E-mail ou senha incorretos. Confira seus dados e tente novamente.":alert?"⚠ "+t:t;};
