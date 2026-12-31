@@ -233,7 +233,7 @@ const assistant = fs.readFileSync("vinas/modules/financial-assistant.mjs","utf8"
 assert.ok(assistant.includes("report.opener = null;"),"PDF report window drops opener");
 assert.ok(html.includes("worker-src 'self'")&&html.includes("manifest-src 'self'")&&
   html.includes("media-src 'none'")&&html.includes("upgrade-insecure-requests"),"CSP hardening directives");
-assert.ok(html.includes("portal-security-v1.js?v=20261231-frontend-xss-upload"),"portal cache version");
+assert.ok(html.includes("portal-security-v1.js?v=20261231-login-google-fix"),"portal cache version");
 for(const marker of ["./modules/communications.mjs?v=5","./modules/accountability.mjs?v=4",
   "./modules/financial-assistant.mjs?v=10","./modules/balance-history.mjs?v=3","./modules/export-tools.mjs?v=2"])
   assert.ok(js.includes(marker),marker);
@@ -274,7 +274,7 @@ assert.equal(validStatement({...statement,totalsCents:{credit:12001,debit:5000}}
 console.log("PASS resident statement matches its period and daily totals");
 assert.ok(js.includes('terms_acceptances')&&js.includes('terms_acceptance_events'));
 assert.ok(js.indexOf('ensureTermsAcceptance(user,current)')<js.indexOf('washington.s.souza@gmail.com"&&token.signInProvider'), 'terms gate before master branch');
-assert.ok(html.includes('20261231-frontend-xss-upload'));
+assert.ok(html.includes('20261231-login-google-fix'));
 assert.ok(js.includes('SESSION_IDLE_MS=15*60000'),'idle limit is 15 minutes');
 assert.ok(js.includes('sessionIsMaster||auditIdentity?.role==="master"?Infinity:SESSION_IDLE_MS'),'master exempt from idle expiry');
 assert.ok(js.includes('Sua sessão vai expirar')&&js.includes('Continuar conectado'),'idle warning before logout');
@@ -282,3 +282,7 @@ assert.ok(js.includes('Sessão encerrada após 15 minutos sem uso'),'idle logout
 assert.ok(js.includes('termsAcceptedOnDevice')&&js.includes('saveTermsDecision(user,"accepted")'),'terms acceptance does not repeat on device');
 console.log('PASS idle session 15min (master exempt) and terms no-repeat markers');
 console.log('PASS terms acceptance gate markers');
+assert.ok(js.includes('withTimeout(user.getIdTokenResult(),10000'),'auth token read cannot hang opening');
+assert.ok(js.includes('terms-read-timeout')&&js.includes('terms-backfill-timeout'),'terms reads cannot hang opening');
+assert.ok(js.includes('Master aberto. Contadores de usuários indisponíveis'),'users snapshot denial does not hide master');
+console.log('PASS Google login opening resilience markers');
