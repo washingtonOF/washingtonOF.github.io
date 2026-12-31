@@ -223,5 +223,11 @@ assert.equal(validStatement({...statement,totalsCents:{credit:12001,debit:5000}}
 console.log("PASS resident statement matches its period and daily totals");
 assert.ok(js.includes('terms_acceptances')&&js.includes('terms_acceptance_events'));
 assert.ok(js.indexOf('ensureTermsAcceptance(user,current)')<js.indexOf('washington.s.souza@gmail.com"&&token.signInProvider'), 'terms gate before master branch');
-assert.ok(html.includes('aceite-termos'));
+assert.ok(html.includes('20261231-sessao-15min-termos'));
+assert.ok(js.includes('SESSION_IDLE_MS=15*60000'),'idle limit is 15 minutes');
+assert.ok(js.includes('sessionIsMaster||auditIdentity?.role==="master"?Infinity:SESSION_IDLE_MS'),'master exempt from idle expiry');
+assert.ok(js.includes('Sua sessão vai expirar')&&js.includes('Continuar conectado'),'idle warning before logout');
+assert.ok(js.includes('Sessão encerrada após 15 minutos sem uso'),'idle logout asks credentials again');
+assert.ok(js.includes('termsAcceptedOnDevice')&&js.includes('saveTermsDecision(user,"accepted")'),'terms acceptance does not repeat on device');
+console.log('PASS idle session 15min (master exempt) and terms no-repeat markers');
 console.log('PASS terms acceptance gate markers');

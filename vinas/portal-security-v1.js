@@ -233,14 +233,55 @@ function showUsers(snapshot){latestUsersSnapshot=snapshot;const counts={pending:
 function loadUserManagement(){const snapshot=latestUsersSnapshot,actor=auth.currentUser?.uid,epoch=generation,n=++userManagementRequest,list=el("userList");if(!snapshot||!actor||auditIdentity?.role!=="master")return;const active=()=>n===userManagementRequest&&actor===auth.currentUser?.uid&&epoch===generation&&!list.hidden&&!el("masterPanel").hidden;import("./modules/users.mjs?v=2").then(m=>{if(active())m.createUserManagement({auth,db,units,el,getDocFromServer,getDocsFromServer,doc,collection,setDoc,serverTimestamp,query,where,limit,isMaster:()=>auditIdentity?.role==="master"&&!el("masterPanel").hidden,generation:()=>generation}).showUsers(snapshot);}).catch(()=>{if(active())list.textContent="Não foi possível carregar a gestão de usuários. Abra a opção novamente.";});}
 el("financeLogout").onclick=()=>run(()=>auditLogout());
 let financeKey="",financeTab="";
-let residentIdleTimer,lastSessionActivity=0,sessionClosing=false;
-function sessionIdleLimit(){
- if(auditIdentity?.role==="master")return 3*60*60000;
- return auditIdentity?.role==="administrative"||financeKey.endsWith(":administrative")?30*60000:40*60000;
+let residentIdleTimer,lastSessionActivity=0,sessionClosing=false,sessionIsMaster=false,idleWarningTimer=null;
+// Idle session: Administrativo and Condômino are signed out after 15 minutes
+// without activity and must enter their credentials again. Master is exempt.
+const SESSION_IDLE_MS=15*60000,SESSION_IDLE_WARN_MS=60000;
+function sessionIdleLimit(){return sessionIsMaster||auditIdentity?.role==="master"?Infinity:SESSION_IDLE_MS;}
+function hideIdleWarning(){clearInterval(idleWarningTimer);idleWarningTimer=null;document.getElementById("idleWarning")?.remove();}
+function showIdleWarning(){
+ if(document.getElementById("idleWarning"))return;
+ const overlay=document.createElement("div");overlay.id="idleWarning";
+ overlay.setAttribute("role","alertdialog");overlay.setAttribute("aria-modal","true");overlay.setAttribute("aria-labelledby","idleWarningTitle");
+ overlay.style.cssText="position:fixed;inset:0;z-index:10001;background:rgba(9,35,68,.72);display:grid;place-items:center;padding:16px";
+ const card=document.createElement("section");card.style.cssText="background:#fff;color:#122b48;border-radius:18px;max-width:480px;width:100%;padding:26px;box-shadow:0 24px 70px rgba(0,0,0,.35);text-align:center";
+ const title=document.createElement("h2");title.id="idleWarningTitle";title.textContent="Sua sessão vai expirar";
+ const text=document.createElement("p");text.style.cssText="font-size:18px;line-height:1.6";
+ const stay=document.createElement("button");stay.type="button";stay.className="action primary";stay.textContent="Continuar conectado";
+ const leave=document.createElement("button");leave.type="button";leave.className="action";leave.textContent="Sair agora";leave.style.marginTop="10px";
+ const tick=()=>{const left=Math.max(0,Math.ceil((sessionIdleLimit()-(Date.now()-lastSessionActivity))/1000));text.textContent="Você está há um tempo sem usar o portal. Por segurança, a sessão será encerrada em "+left+" segundo"+(left===1?"":"s")+" e será preciso entrar novamente com suas credenciais.";};
+ stay.onclick=()=>{hideIdleWarning();resetResidentIdle();};
+ leave.onclick=()=>{hideIdleWarning();lastSessionActivity=Date.now()-sessionIdleLimit();checkSessionIdle();};
+ card.append(title,text,stay,leave);overlay.append(card);document.body.append(overlay);tick();idleWarningTimer=setInterval(tick,1000);stay.focus();
 }
-function checkSessionIdle(){clearTimeout(residentIdleTimer);if(!auth.currentUser||sessionClosing||!lastSessionActivity)return;const remaining=sessionIdleLimit()-(Date.now()-lastSessionActivity);if(remaining>0){residentIdleTimer=setTimeout(checkSessionIdle,remaining);return;}sessionClosing=true;const actor=auth.currentUser.uid;const epoch=generation;auditLogout().catch(()=>{if(auth.currentUser?.uid===actor&&generation===epoch){sessionClosing=false;residentIdleTimer=setTimeout(checkSessionIdle,5000);}});}
-function resetResidentIdle(){if(!auth.currentUser||sessionClosing)return;if(lastSessionActivity&&Date.now()-lastSessionActivity>=sessionIdleLimit()){checkSessionIdle();return;}lastSessionActivity=Date.now();checkSessionIdle();}
+function expireSessionIdle(){
+ sessionClosing=true;hideIdleWarning();
+ try{sessionStorage.setItem("vinasIdleLogout","1");}catch{}
+ const actor=auth.currentUser.uid;const epoch=generation;
+ auditLogout().catch(()=>{if(auth.currentUser?.uid===actor&&generation===epoch){sessionClosing=false;residentIdleTimer=setTimeout(checkSessionIdle,5000);}});
+}
+function checkSessionIdle(){
+ clearTimeout(residentIdleTimer);
+ if(!auth.currentUser||sessionClosing||!lastSessionActivity)return;
+ const limit=sessionIdleLimit();
+ if(!Number.isFinite(limit)){hideIdleWarning();return;}
+ try{const shared=Number(localStorage.getItem("vinasLastActivity")||0);if(shared>lastSessionActivity)lastSessionActivity=shared;}catch{}
+ const remaining=limit-(Date.now()-lastSessionActivity);
+ if(remaining<=0){expireSessionIdle();return;}
+ if(remaining<=SESSION_IDLE_WARN_MS)showIdleWarning();else hideIdleWarning();
+ residentIdleTimer=setTimeout(checkSessionIdle,Math.min(remaining,remaining>SESSION_IDLE_WARN_MS?remaining-SESSION_IDLE_WARN_MS:1000));
+}
+function resetResidentIdle(){
+ if(!auth.currentUser||sessionClosing)return;
+ if(lastSessionActivity&&Date.now()-lastSessionActivity>=sessionIdleLimit()){checkSessionIdle();return;}
+ lastSessionActivity=Date.now();
+ try{localStorage.setItem("vinasLastActivity",String(lastSessionActivity));}catch{}
+ hideIdleWarning();checkSessionIdle();
+}
+let lastPassiveActivity=0;
 for(const event of ["pointerdown","keydown","touchstart"])document.addEventListener(event,e=>{if(e.isTrusted)resetResidentIdle();},{passive:true});
+for(const event of ["wheel","touchmove","mousemove","scroll"])document.addEventListener(event,e=>{if(!e.isTrusted||document.getElementById("idleWarning"))return;const now=Date.now();if(now-lastPassiveActivity<5000)return;lastPassiveActivity=now;resetResidentIdle();},{passive:true,capture:true});
+window.addEventListener("storage",e=>{if(e.key==="vinasLastActivity"&&auth.currentUser){const shared=Number(e.newValue||0);if(shared>lastSessionActivity){lastSessionActivity=shared;hideIdleWarning();checkSessionIdle();}}});
 document.addEventListener("visibilitychange",()=>{if(!document.hidden)checkSessionIdle();});window.addEventListener("focus",checkSessionIdle);window.addEventListener("pageshow",checkSessionIdle);
 function hideFinance(){noticeBadgeRefresh=null;document.body.classList.remove("resident-print-restricted");financeKey="";financeTab="";el("financePanel").hidden=true;el("financeMenu").replaceChildren();el("financeContent").replaceChildren();el("financeIdentity").textContent="";}
 function showFinance(data,user){auditStart(user,data.unit,data.role);
@@ -288,18 +329,53 @@ if(personal&&name==="Extratos"){
 // the read is denied and access proceeds as before; once the rules are live
 // the gate activates by itself. A refusal always blocks the content.
 const TERMS_VERSION="1.0-2026-12-31";
-async function ensureTermsAcceptance(user,current){
- let existing=null;
- try{
-  const snap=await getDocFromServer(doc(db,"terms_acceptances",user.uid));
-  if(current!==generation)return false;
-  existing=snap.exists()?snap.data():null;
- }catch(e){
-  if(e?.code==="permission-denied")return true;
-  if(current!==generation)return false;
- }
- if(existing?.decision==="accepted"&&existing.termsVersion===TERMS_VERSION&&existing.privacyVersion===TERMS_VERSION)return true;
- return await showTermsGate(user,current,existing);
+// Local proof of a previous acceptance on this device. It only avoids asking
+// again when the server record cannot be read (transient error) or was saved
+// under another uid for the same e-mail (e.g. Google vs e-mail/password).
+// A server-side refusal for the current version always overrides this cache.
+function termsCacheKey(user){return "vinasTermsAccepted:"+String(user.email||user.uid).toLowerCase();}
+function rememberTermsAccepted(user){try{localStorage.setItem(termsCacheKey(user),TERMS_VERSION);}catch{}}
+function termsAcceptedOnDevice(user){try{return localStorage.getItem(termsCacheKey(user))===TERMS_VERSION;}catch{return false;}}
+function termsRecordAccepted(record){return record?.decision==="accepted"&&record.termsVersion===TERMS_VERSION&&(record.privacyVersion===undefined||record.privacyVersion===TERMS_VERSION);}
+async function saveTermsDecision(user,decision){
+ const record={uid:user.uid,email:user.email||"",termsVersion:TERMS_VERSION,privacyVersion:TERMS_VERSION,decision,decidedAt:serverTimestamp()};
+ const batch=writeBatch(db);
+ batch.set(doc(db,"terms_acceptances",user.uid),record);
+ batch.set(doc(collection(db,"terms_acceptance_events")),record);
+ await batch.commit();
+ if(decision==="accepted")rememberTermsAccepted(user);
+}
+let termsCheckKey="",termsCheckPromise=null;
+function ensureTermsAcceptance(user,current){
+ const key=user.uid+":"+current;
+ if(termsCheckKey===key&&termsCheckPromise)return termsCheckPromise;
+ termsCheckKey=key;
+ termsCheckPromise=(async()=>{
+  let existing=null,readFailed=false;
+  for(let attempt=0;attempt<3;attempt++){
+   try{
+    const snap=await getDocFromServer(doc(db,"terms_acceptances",user.uid));
+    if(current!==generation)return false;
+    existing=snap.exists()?snap.data():null;readFailed=false;break;
+   }catch(e){
+    if(e?.code==="permission-denied")return true;
+    if(current!==generation)return false;
+    readFailed=true;
+    if(attempt<2)await new Promise(resolve=>setTimeout(resolve,600*(attempt+1)));
+   }
+  }
+  if(termsRecordAccepted(existing)){rememberTermsAccepted(user);return true;}
+  const refusedCurrent=existing?.decision==="declined"&&existing.termsVersion===TERMS_VERSION;
+  if(!refusedCurrent&&termsAcceptedOnDevice(user)){
+   // Accepted before on this device: backfill the server record for this uid
+   // instead of asking again. Failure to backfill must not re-prompt either.
+   try{await saveTermsDecision(user,"accepted");}catch(error){console.warn("Terms acceptance backfill",error?.code||"unknown");}
+   return current===generation;
+  }
+  if(readFailed)console.warn("Terms acceptance read failed; showing gate");
+  return await showTermsGate(user,current,existing);
+ })();
+ return termsCheckPromise;
 }
 function showTermsGate(user,current,existing){
  return new Promise(resolve=>{
@@ -332,12 +408,8 @@ function showTermsGate(user,current,existing){
   check.onchange=()=>{accept.disabled=!check.checked;};
   const save=async decision=>{
    accept.disabled=decline.disabled=exit.disabled=true;msg.textContent="";
-   const record={uid:user.uid,email:user.email||"",termsVersion:TERMS_VERSION,privacyVersion:TERMS_VERSION,decision,decidedAt:serverTimestamp()};
    try{
-    const batch=writeBatch(db);
-    batch.set(doc(db,"terms_acceptances",user.uid),record);
-    batch.set(doc(collection(db,"terms_acceptance_events")),record);
-    await batch.commit();
+    await saveTermsDecision(user,decision);
    }catch(e){
     accept.disabled=!check.checked;decline.disabled=exit.disabled=false;
     msg.textContent="Não foi possível registrar sua decisão agora. Tente novamente ou saia e volte depois.";
@@ -362,13 +434,13 @@ function showTermsGate(user,current,existing){
  });
 }
 onAuthStateChanged(auth,async user=>{
- const current=++generation;clearTimeout(residentIdleTimer);lastSessionActivity=user?Date.now():0;sessionClosing=false;if(user)checkSessionIdle();auditIdentity=null;auditLast="";auditLastAt=0;noticeDrafts.clear();latestUsersSnapshot=null;userManagementRequest++;document.getElementById("masterProfileSwitch")?.remove();document.getElementById("registrationClaimPanel")?.remove();document.getElementById("verificationPanel")?.remove();document.getElementById("termsGate")?.remove();hideFinance();if(unsubscribe){unsubscribe();unsubscribe=null;}
+ const current=++generation;clearTimeout(residentIdleTimer);hideIdleWarning();sessionIsMaster=false;lastSessionActivity=user?Date.now():0;sessionClosing=false;if(user)checkSessionIdle();auditIdentity=null;auditLast="";auditLastAt=0;noticeDrafts.clear();latestUsersSnapshot=null;userManagementRequest++;document.getElementById("masterProfileSwitch")?.remove();document.getElementById("registrationClaimPanel")?.remove();document.getElementById("verificationPanel")?.remove();document.getElementById("termsGate")?.remove();hideFinance();if(unsubscribe){unsubscribe();unsubscribe=null;}
  el("masterPanel").hidden=true;masterTab("overview");for(const s of ["pending","approved","revoked"])el(s+"Count").textContent="—";el("userList").replaceChildren();document.querySelector(".shell").hidden=false;
  el("loginControls").hidden=true;el("landing").hidden=!!user;el("logout").hidden=!user;
- if(!user){mode(false);return;}
+ if(!user){mode(false);try{if(sessionStorage.getItem("vinasIdleLogout")){sessionStorage.removeItem("vinasIdleLogout");status("Sessão encerrada após 15 minutos sem uso. Entre novamente com suas credenciais.",true);}}catch{}return;}
  el("heading").textContent="Identidade autenticada";el("intro").textContent=user.email||"";status("Verificando permissões…");
  try{
- const token=await user.getIdTokenResult();if(current!==generation)return;
+ const token=await user.getIdTokenResult();if(current!==generation)return;sessionIsMaster=token.claims.email==="washington.s.souza@gmail.com"&&token.signInProvider==="google.com";checkSessionIdle();
  if(token.claims.email_verified!==true){el("heading").textContent="Meu cadastro";el("intro").textContent="Cadastro pendente de validação";status("Sua conta foi criada. Abra o link de confirmação enviado ao seu e-mail.");const panel=document.createElement("section");panel.id="verificationPanel";const check=document.createElement("button");check.className="action primary";check.textContent="Já confirmei meu e-mail";const resend=document.createElement("button");resend.className="action";resend.textContent="Reenviar e-mail de confirmação";const pendingBanner=document.createElement("div");pendingBanner.style.cssText="background:#fff4df;color:#92400e;border:1px solid #f2ce83;border-radius:10px;padding:14px;font-weight:600";pendingBanner.textContent="⚠ Cadastro pendente de validação. Falta confirmar seu e-mail.";const destination=document.createElement("p");destination.textContent="Enviamos a confirmação para: ";const address=document.createElement("strong");const [local,domain]=String(user.email||"").split("@");const maskPart=x=>x?x.slice(0,Math.min(2,x.length))+"••••":"";const domainParts=String(domain||"").split(".");address.textContent=registrationDraft&&registrationDraft.email===String(user.email).toLowerCase()?user.email:maskPart(local)+"@"+maskPart(domainParts.shift())+(domainParts.length?"."+domainParts.join("."):"");destination.append(address);const change=document.createElement("button");change.type="button";change.className="action";change.textContent="Não é esse seu e-mail? Alterar e-mail";const edit=document.createElement("form");edit.hidden=true;const newLabel=document.createElement("label");newLabel.textContent="Novo e-mail";const newEmail=document.createElement("input");newEmail.type="email";newEmail.required=true;newEmail.autocomplete="email";newLabel.append(newEmail);const passLabel=document.createElement("label");passLabel.textContent="Confirme sua senha atual";const pass=document.createElement("input");pass.type="password";pass.required=true;pass.autocomplete="current-password";passLabel.append(pass);const send=document.createElement("button");send.className="action primary";send.type="submit";send.textContent="Enviar confirmação ao novo e-mail";edit.append(newLabel,passLabel,send);change.onclick=()=>{edit.hidden=!edit.hidden;if(!edit.hidden)newEmail.focus();};edit.onsubmit=e=>{e.preventDefault();run(async()=>{try{const target=newEmail.value.trim();if(target.toLowerCase()===String(user.email).toLowerCase()){status("Informe um e-mail diferente.");return;}await reauthenticateWithCredential(user,EmailAuthProvider.credential(user.email,pass.value));await verifyBeforeUpdateEmail(user,target);status("Link enviado ao novo e-mail. Abra o link para concluir a alteração. O endereço atual permanece até a confirmação.");}finally{pass.value="";}});};const hint=document.createElement("p");hint.textContent="Não recebeu? Confira a caixa de spam ou corrija o endereço informado.";panel.style.cssText="display:grid;gap:10px";panel.append(pendingBanner,destination,change,edit,check,resend,hint);el("status").after(panel);check.onclick=()=>run(async()=>{await user.reload();await user.getIdToken(true);if(user.emailVerified){if(registrationDraft&&registrationDraft.email===String(user.email).toLowerCase()){const ref=doc(db,"registration_claims",user.uid);if(!(await getDocFromServer(ref)).exists())await setDoc(ref,{cpf:registrationDraft.cpf,phone:registrationDraft.phone,whatsapp:registrationDraft.whatsapp,email:user.email,createdAt:serverTimestamp()});registrationDraft=null;}location.reload();}else status("E-mail ainda não confirmado. Abra o link recebido e tente novamente.");});resend.onclick=()=>run(async()=>{if(!authAllowed("resend",60))return;await sendEmailVerification(user);status("Novo e-mail de confirmação enviado.");});return;}
  if(!(await ensureTermsAcceptance(user,current)))return;
  if(token.claims.email==="washington.s.souza@gmail.com"&&token.signInProvider==="google.com"){
