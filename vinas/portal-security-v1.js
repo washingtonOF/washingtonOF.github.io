@@ -280,8 +280,88 @@ if(personal&&name==="Extratos"){
  const noticeStream=collection(db,"unit_notices",data.unit,"messages");let knownNotices=null;let noticePopup=null;let pendingNew=0;const live=()=>generation===noticeEpoch&&auth.currentUser?.uid===user.uid&&noticeButton.isConnected&&!el("financePanel").hidden;const openNotices=()=>{const heading=noticeButton.parentElement.querySelector("[data-group-toggle]");if(heading&&heading.getAttribute("aria-expanded")!=="true")heading.click();select("Minhas notificações",true);};const showPopup=()=>{if(!live())return;if(noticePopup?.isConnected){noticePopup.querySelector("[data-notice-count]").textContent="Você recebeu "+pendingNew+" novo(s) comunicado(s) da administração.";return;}const popup=document.createElement("div");noticePopup=popup;popup.setAttribute("role","alertdialog");popup.setAttribute("aria-label","Novo comunicado recebido");popup.style.cssText="position:fixed;right:16px;bottom:16px;width:min(390px,calc(100vw - 32px));box-sizing:border-box;z-index:9999;background:white;color:#123453;border:1px solid #b8cde4;border-radius:14px;padding:20px;box-shadow:0 8px 32px #12345344";const title=document.createElement("h3");title.textContent="🔔 Novo comunicado recebido!";const message=document.createElement("p");message.dataset.noticeCount="true";message.textContent="Você recebeu "+pendingNew+" novo(s) comunicado(s) da administração.";const view=document.createElement("button"),later=document.createElement("button");view.type=later.type="button";view.className="action primary";later.className="action";view.textContent="Visualizar comunicado";later.textContent="Ler mais tarde";const close=()=>{popup.remove();pendingNew=0;};view.onclick=()=>{close();if(live())openNotices();};later.onclick=close;popup.append(title,message,view,later);document.body.append(popup);};const stop=onSnapshot(noticeStream,{includeMetadataChanges:true},snapshot=>{if(!live()){stop();noticePopup?.remove();return;}if(snapshot.metadata.fromCache||snapshot.metadata.hasPendingWrites)return;const ids=new Set(snapshot.docs.map(d=>d.id));if(knownNotices){const added=[...ids].filter(id=>!knownNotices.has(id));if(added.length){pendingNew+=added.length;showPopup();}}const changed=!knownNotices||ids.size!==knownNotices.size||[...ids].some(id=>!knownNotices.has(id));knownNotices=ids;if(changed)noticeBadgeRefresh?.(snapshot);},()=>{});const observer=new MutationObserver(()=>{if(!live()){stop();noticePopup?.remove();observer.disconnect();}});observer.observe(el("financePanel"),{attributes:true,attributeFilter:["hidden"],childList:true,subtree:true});
  document.querySelector(".shell").hidden=true;el("financePanel").hidden=false;openNotices();resetResidentIdle();
 }
+// Terms + Privacy acceptance gate (versioned). Required on first access for
+// every profile, including Master. Acceptance/refusal is stored in Firestore
+// (terms_acceptances/{uid} current state + terms_acceptance_events history).
+// Rollout safety: if the rules for these collections are not published yet,
+// the read is denied and access proceeds as before; once the rules are live
+// the gate activates by itself. A refusal always blocks the content.
+const TERMS_VERSION="1.0-2026-12-31";
+async function ensureTermsAcceptance(user,current){
+ let existing=null;
+ try{
+  const snap=await getDocFromServer(doc(db,"terms_acceptances",user.uid));
+  if(current!==generation)return false;
+  existing=snap.exists()?snap.data():null;
+ }catch(e){
+  if(e?.code==="permission-denied")return true;
+  if(current!==generation)return false;
+ }
+ if(existing?.decision==="accepted"&&existing.termsVersion===TERMS_VERSION&&existing.privacyVersion===TERMS_VERSION)return true;
+ return await showTermsGate(user,current,existing);
+}
+function showTermsGate(user,current,existing){
+ return new Promise(resolve=>{
+  document.querySelector(".shell").hidden=true;
+  el("masterPanel").hidden=true;hideFinance();
+  document.getElementById("termsGate")?.remove();
+  const overlay=document.createElement("div");overlay.id="termsGate";
+  overlay.setAttribute("role","dialog");overlay.setAttribute("aria-modal","true");overlay.setAttribute("aria-labelledby","termsGateTitle");
+  overlay.style.cssText="position:fixed;inset:0;z-index:10000;background:rgba(9,35,68,.72);display:grid;place-items:center;padding:16px;overflow:auto";
+  const card=document.createElement("section");
+  card.style.cssText="background:#fff;color:#122b48;border-radius:18px;max-width:560px;width:100%;padding:26px;box-shadow:0 24px 70px rgba(0,0,0,.35)";
+  const title=document.createElement("h2");title.id="termsGateTitle";title.textContent="Termos de Uso e Privacidade";
+  const intro=document.createElement("p");
+  intro.textContent=existing?.decision==="declined"&&existing.termsVersion===TERMS_VERSION
+   ?"Você recusou os Termos de Uso e a Política de Privacidade, por isso o conteúdo do portal está bloqueado. Você pode ler os documentos e reconsiderar, ou sair."
+   :"Para acessar o portal pela primeira vez, leia e aceite os Termos de Uso e a Política de Privacidade (LGPD), versão 1.0 de 31/12/2026. O aceite fica registrado e não será pedido de novo, salvo nova versão.";
+  const links=document.createElement("p");
+  const a1=document.createElement("a");a1.href="termos.html";a1.target="_blank";a1.rel="noopener";a1.textContent="Ler os Termos de Uso";
+  const a2=document.createElement("a");a2.href="privacidade.html";a2.target="_blank";a2.rel="noopener";a2.textContent="Ler a Política de Privacidade";
+  links.append(a1,document.createTextNode(" · "),a2);
+  const checkLabel=document.createElement("label");
+  checkLabel.style.cssText="display:flex;align-items:flex-start;gap:10px;margin:16px 0;font-weight:600";
+  const check=document.createElement("input");check.type="checkbox";check.id="termsAcceptCheck";
+  check.style.cssText="width:20px;height:20px;flex:none;margin:2px 0 0";
+  checkLabel.append(check,document.createTextNode("Li e aceito os Termos de Uso e a Política de Privacidade."));
+  const msg=document.createElement("p");msg.setAttribute("aria-live","polite");msg.style.cssText="min-height:22px;color:#b91c1c;font-weight:600";
+  const accept=document.createElement("button");accept.type="button";accept.className="action primary";accept.textContent="Aceitar e entrar";accept.disabled=true;
+  const decline=document.createElement("button");decline.type="button";decline.className="action";decline.textContent="Não aceito";decline.style.marginTop="8px";
+  const exit=document.createElement("button");exit.type="button";exit.className="action";exit.textContent="Sair";exit.style.marginTop="8px";
+  check.onchange=()=>{accept.disabled=!check.checked;};
+  const save=async decision=>{
+   accept.disabled=decline.disabled=exit.disabled=true;msg.textContent="";
+   const record={uid:user.uid,email:user.email||"",termsVersion:TERMS_VERSION,privacyVersion:TERMS_VERSION,decision,decidedAt:serverTimestamp()};
+   try{
+    const batch=writeBatch(db);
+    batch.set(doc(db,"terms_acceptances",user.uid),record);
+    batch.set(doc(collection(db,"terms_acceptance_events")),record);
+    await batch.commit();
+   }catch(e){
+    accept.disabled=!check.checked;decline.disabled=exit.disabled=false;
+    msg.textContent="Não foi possível registrar sua decisão agora. Tente novamente ou saia e volte depois.";
+    return false;
+   }
+   return true;
+  };
+  accept.onclick=async()=>{
+   if(!check.checked)return;
+   if(await save("accepted")){overlay.remove();resolve(true);}
+  };
+  decline.onclick=async()=>{
+   if(await save("declined")){
+    intro.textContent="Você recusou os Termos de Uso e a Política de Privacidade. Sua recusa ficou registrada e o conteúdo do portal está bloqueado. Você pode reconsiderar marcando a caixinha e aceitando, ou sair.";
+    check.checked=false;accept.disabled=true;decline.disabled=exit.disabled=false;
+   }
+  };
+  exit.onclick=async()=>{overlay.remove();try{await signOut(auth);}catch{}resolve(false);};
+  card.append(title,intro,links,checkLabel,msg,accept,decline,exit);
+  overlay.append(card);document.body.append(overlay);
+  check.focus();
+ });
+}
 onAuthStateChanged(auth,async user=>{
- const current=++generation;clearTimeout(residentIdleTimer);lastSessionActivity=user?Date.now():0;sessionClosing=false;if(user)checkSessionIdle();auditIdentity=null;auditLast="";auditLastAt=0;noticeDrafts.clear();latestUsersSnapshot=null;userManagementRequest++;document.getElementById("masterProfileSwitch")?.remove();document.getElementById("registrationClaimPanel")?.remove();document.getElementById("verificationPanel")?.remove();hideFinance();if(unsubscribe){unsubscribe();unsubscribe=null;}
+ const current=++generation;clearTimeout(residentIdleTimer);lastSessionActivity=user?Date.now():0;sessionClosing=false;if(user)checkSessionIdle();auditIdentity=null;auditLast="";auditLastAt=0;noticeDrafts.clear();latestUsersSnapshot=null;userManagementRequest++;document.getElementById("masterProfileSwitch")?.remove();document.getElementById("registrationClaimPanel")?.remove();document.getElementById("verificationPanel")?.remove();document.getElementById("termsGate")?.remove();hideFinance();if(unsubscribe){unsubscribe();unsubscribe=null;}
  el("masterPanel").hidden=true;masterTab("overview");for(const s of ["pending","approved","revoked"])el(s+"Count").textContent="—";el("userList").replaceChildren();document.querySelector(".shell").hidden=false;
  el("loginControls").hidden=!!user;el("logout").hidden=!user;
  if(!user){mode(false);return;}
@@ -289,6 +369,7 @@ onAuthStateChanged(auth,async user=>{
  try{
  const token=await user.getIdTokenResult();if(current!==generation)return;
  if(token.claims.email_verified!==true){el("heading").textContent="Meu cadastro";el("intro").textContent="Cadastro pendente de validação";status("Sua conta foi criada. Abra o link de confirmação enviado ao seu e-mail.");const panel=document.createElement("section");panel.id="verificationPanel";const check=document.createElement("button");check.className="action primary";check.textContent="Já confirmei meu e-mail";const resend=document.createElement("button");resend.className="action";resend.textContent="Reenviar e-mail de confirmação";const pendingBanner=document.createElement("div");pendingBanner.style.cssText="background:#fff4df;color:#92400e;border:1px solid #f2ce83;border-radius:10px;padding:14px;font-weight:600";pendingBanner.textContent="⚠ Cadastro pendente de validação. Falta confirmar seu e-mail.";const destination=document.createElement("p");destination.textContent="Enviamos a confirmação para: ";const address=document.createElement("strong");const [local,domain]=String(user.email||"").split("@");const maskPart=x=>x?x.slice(0,Math.min(2,x.length))+"••••":"";const domainParts=String(domain||"").split(".");address.textContent=registrationDraft&&registrationDraft.email===String(user.email).toLowerCase()?user.email:maskPart(local)+"@"+maskPart(domainParts.shift())+(domainParts.length?"."+domainParts.join("."):"");destination.append(address);const change=document.createElement("button");change.type="button";change.className="action";change.textContent="Não é esse seu e-mail? Alterar e-mail";const edit=document.createElement("form");edit.hidden=true;const newLabel=document.createElement("label");newLabel.textContent="Novo e-mail";const newEmail=document.createElement("input");newEmail.type="email";newEmail.required=true;newEmail.autocomplete="email";newLabel.append(newEmail);const passLabel=document.createElement("label");passLabel.textContent="Confirme sua senha atual";const pass=document.createElement("input");pass.type="password";pass.required=true;pass.autocomplete="current-password";passLabel.append(pass);const send=document.createElement("button");send.className="action primary";send.type="submit";send.textContent="Enviar confirmação ao novo e-mail";edit.append(newLabel,passLabel,send);change.onclick=()=>{edit.hidden=!edit.hidden;if(!edit.hidden)newEmail.focus();};edit.onsubmit=e=>{e.preventDefault();run(async()=>{try{const target=newEmail.value.trim();if(target.toLowerCase()===String(user.email).toLowerCase()){status("Informe um e-mail diferente.");return;}await reauthenticateWithCredential(user,EmailAuthProvider.credential(user.email,pass.value));await verifyBeforeUpdateEmail(user,target);status("Link enviado ao novo e-mail. Abra o link para concluir a alteração. O endereço atual permanece até a confirmação.");}finally{pass.value="";}});};const hint=document.createElement("p");hint.textContent="Não recebeu? Confira a caixa de spam ou corrija o endereço informado.";panel.style.cssText="display:grid;gap:10px";panel.append(pendingBanner,destination,change,edit,check,resend,hint);el("status").after(panel);check.onclick=()=>run(async()=>{await user.reload();await user.getIdToken(true);if(user.emailVerified){if(registrationDraft&&registrationDraft.email===String(user.email).toLowerCase()){const ref=doc(db,"registration_claims",user.uid);if(!(await getDocFromServer(ref)).exists())await setDoc(ref,{cpf:registrationDraft.cpf,phone:registrationDraft.phone,whatsapp:registrationDraft.whatsapp,email:user.email,createdAt:serverTimestamp()});registrationDraft=null;}location.reload();}else status("E-mail ainda não confirmado. Abra o link recebido e tente novamente.");});resend.onclick=()=>run(async()=>{if(!authAllowed("resend",60))return;await sendEmailVerification(user);status("Novo e-mail de confirmação enviado.");});return;}
+ if(!(await ensureTermsAcceptance(user,current)))return;
  if(token.claims.email==="washington.s.souza@gmail.com"&&token.signInProvider==="google.com"){
  auditStart(user,"204","master");let personalMaster=false;const switcher=document.createElement("div");document.getElementById("masterProfileSwitch")?.remove();switcher.id="masterProfileSwitch";switcher.style.cssText="display:flex;gap:12px;flex-wrap:wrap;padding:12px;margin:12px auto;max-width:1100px";const masterButton=document.createElement("button"),personalButton=document.createElement("button");masterButton.type=personalButton.type="button";masterButton.className="action primary";personalButton.className="action";masterButton.textContent="Perfil Master";personalButton.textContent="Perfil Condômino — AP 204";switcher.append(masterButton,personalButton);el("masterPanel").before(switcher);masterButton.onclick=()=>{if(current!==generation)return;personalMaster=false;hideFinance();el("masterPanel").hidden=false;if(!el("userList").hidden)loadUserManagement();masterButton.className="action primary";personalButton.className="action";};personalButton.onclick=()=>{if(current!==generation)return;personalMaster=true;el("masterPanel").hidden=true;showFinance({unit:"204",role:"resident"},user);masterButton.className="action";personalButton.className="action primary";};unsubscribe=onSnapshot(collection(db,"users"),snapshot=>{if(current!==generation)return;document.querySelector(".shell").hidden=true;el("masterPanel").hidden=personalMaster;showUsers(snapshot);},()=>{if(current!==generation)return;el("masterPanel").hidden=true;document.querySelector(".shell").hidden=false;status("Não foi possível validar as permissões Master no Firestore.");});return;
  }

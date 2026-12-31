@@ -217,3 +217,7 @@ assert.equal(validStatement(statement,"2026-11"), true);
 assert.equal(validStatement(statement,"2026-10"), false);
 assert.equal(validStatement({...statement,totalsCents:{credit:12001,debit:5000}},"2026-11"), false);
 console.log("PASS resident statement matches its period and daily totals");
+assert.ok(js.includes('terms_acceptances')&&js.includes('terms_acceptance_events'));
+assert.ok(js.indexOf('ensureTermsAcceptance(user,current)')<js.indexOf('washington.s.souza@gmail.com"&&token.signInProvider'), 'terms gate before master branch');
+assert.ok(html.includes('aceite-termos'));
+console.log('PASS terms acceptance gate markers');
