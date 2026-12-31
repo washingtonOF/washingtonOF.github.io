@@ -43,7 +43,11 @@ assert.notEqual(second.iv,encrypted.iv);
 assert.notEqual(second.salt,encrypted.salt);
 console.log('PASS backup encryption roundtrip, tamper rejection and randomized parameters');
 assert.ok(html.includes('isamig-app-check-site-key'));
+assert.ok(html.includes('https://content-firebaseappcheck.googleapis.com'),'CSP must allow App Check token exchange');
 assert.ok(js.includes('ReCaptchaEnterpriseProvider'));
+assert.ok(js.indexOf('initializeAppCheck(app') < js.indexOf('const db=getFirestore(app)'),'App Check before Firestore');
+assert.ok(js.indexOf('initializeAppCheck(app') < js.indexOf('const auth=getAuth(app)'),'App Check before Auth');
+assert.ok(js.includes('getToken(appCheck,false)'),'request token on landing');
 console.log('PASS App Check configuration markers');
 
 const {parseQuestion, analyzePayments} = await import("../modules/financial-assistant.mjs");
