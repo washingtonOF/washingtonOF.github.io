@@ -1,0 +1,11 @@
+User-agent: *
+Allow: /
+Disallow: /vinas/
+Disallow: /chatbot/
+Disallow: /chabot/
+Disallow: /dados/
+Disallow: /projetos/
+Disallow: /ISAMIG-V07-index-atualizado.html
+Disallow: /ISAMIG-V07-index-atualizado%20(1).html
+
+Sitemap: https://grupoisamig.com.br/sitemap.xml
